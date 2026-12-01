@@ -130,6 +130,15 @@ pub const LEARN_AFTER_SECS: u64 = 600;
 /// before a later sighting raises it again.
 pub const REALERT_AFTER_SECS: u64 = 3600;
 
+/// How long an unknown device may stay away before the status stops counting it, in unix
+/// seconds since its last sighting: a guest who left a week ago does not keep the unknown-device
+/// lamp lit, and one who comes back lights it again with the new sighting.
+pub const AWAY_AFTER_SECS: u64 = 7 * 24 * 3600;
+
+/// Unix times before this are a clock that has not been set yet (the Pi has no clock of its own):
+/// a sighting stamped by one is never judged away. 2020-01-01, as the panel's wall judges it.
+const CLOCK_SANE_UNIX: u64 = 1_577_836_800;
+
 /// How many alerts wait inside the inventory to be taken; past that they are dropped and counted.
 pub const MAX_PENDING: usize = 64;
 
@@ -286,6 +295,31 @@ pub struct DevicesView {
     pub own_mac: Option<Mac>,
     /// The Pi's own address, if it was given: the panel names the Pi's place on its wall by it.
     pub own_ip: Option<Ipv4Addr>,
+}
+
+impl DevicesView {
+    /// How many devices the status reports as unknown at `now_unix` (`None` when the clock is not
+    /// known): those not on the known list, less those away for over [`AWAY_AFTER_SECS`]. None
+    /// while no known list has come, as the alerts for them are held for the same reason.
+    pub fn unknown_count(&self, now_unix: Option<u64>) -> usize {
+        if self.known_list == KnownList::Waiting {
+            return 0;
+        }
+        self.devices
+            .iter()
+            .filter(|d| !d.known && !away(d.last_unix, now_unix))
+            .count()
+    }
+}
+
+/// Whether a device last seen at `last_unix` has been away for over [`AWAY_AFTER_SECS`] at
+/// `now_unix`. Never when either clock reading is not a set clock.
+fn away(last_unix: u64, now_unix: Option<u64>) -> bool {
+    now_unix.is_some_and(|now| {
+        now >= CLOCK_SANE_UNIX
+            && last_unix >= CLOCK_SANE_UNIX
+            && now.saturating_sub(last_unix) > AWAY_AFTER_SECS
+    })
 }
 
 /// How many places the panel's wall has: the most rows a [`WallCopy`] holds.
@@ -1777,6 +1811,59 @@ pub fn with_devices<R>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_unknown_device_away_for_over_a_week_stops_counting() {
+        let now = 1_796_160_000;
+        let device = |n: u8, known: bool, last_unix: u64| DeviceView {
+            mac: Mac([2, 0, 0, 0, 0, n]),
+            ipv4: Vec::new(),
+            hostname: None,
+            first_unix: last_unix,
+            last_unix,
+            known,
+            exempt: false,
+            blocked: false,
+            label: None,
+            label_rank: None,
+            gate_left_secs: None,
+            fixed: false,
+            always: false,
+        };
+        let view = |devices: Vec<DeviceView>, known_list: KnownList| DevicesView {
+            known_list,
+            devices,
+            rev: 0,
+            exempt_macs: Vec::new(),
+            exempt_pushed: Vec::new(),
+            exempt_default: false,
+            block_macs: Vec::new(),
+            block_pushed: Vec::new(),
+            own_mac: None,
+            own_ip: None,
+        };
+        let devices = vec![
+            device(1, false, now - 60),                  // here today
+            device(2, false, now - AWAY_AFTER_SECS),     // exactly a week: still counts
+            device(3, false, now - AWAY_AFTER_SECS - 1), // a week and a second: away
+            device(4, true, now - 60),                   // known: never counts
+            device(5, false, 1_000),                     // stamped before the clock was set
+        ];
+        let v = view(devices.clone(), KnownList::Received);
+        assert_eq!(v.unknown_count(Some(now)), 3);
+        // No clock, or a clock not set yet: nobody is judged away.
+        assert_eq!(v.unknown_count(None), 4);
+        assert_eq!(v.unknown_count(Some(5_000)), 4);
+        // A guest who comes back counts again with the new sighting.
+        let mut back = devices;
+        back[2].last_unix = now - 5;
+        assert_eq!(view(back, KnownList::Received).unknown_count(Some(now)), 4);
+        // No known list yet: none counts, as before.
+        assert_eq!(
+            view(Vec::new(), KnownList::Waiting).unknown_count(Some(now)),
+            0
+        );
+    }
+
     use super::*;
 
     use crate::dns::exempt::AddrSet;

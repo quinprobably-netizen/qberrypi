@@ -65,7 +65,7 @@ use crate::update::UpdateCtl;
 use crate::update::receive;
 use crate::update::trial::{self, BoardHealth};
 use crate::watch::behaviour::Behaviour;
-use crate::watch::devices::{Devices, KnownList};
+use crate::watch::devices::Devices;
 use crate::watch::rebind::RebindPolicy;
 use crate::watch::store::AlertStore;
 use crate::watch::{Event, Watch, analysis, devwatch, feed};
@@ -594,17 +594,21 @@ fn make_saver(
 ///
 /// While no known list has come ([`KnownList::Waiting`]) it is 0: there is nothing yet to be
 /// unknown to, every device would count, and the inventory holds the alerts for them for that
-/// reason too.
+/// reason too. A device away for over a week ([`AWAY_AFTER_SECS`]) is not counted.
+///
+/// [`KnownList::Waiting`]: crate::watch::devices::KnownList::Waiting
+/// [`AWAY_AFTER_SECS`]: crate::watch::devices::AWAY_AFTER_SECS
 fn unknown_devices_of(devices: Arc<Mutex<Devices>>) -> Arc<dyn Fn() -> usize + Send + Sync> {
     Arc::new(move || {
-        let view = devices
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_secs());
+        devices
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .view();
-        if view.known_list == KnownList::Waiting {
-            return 0;
-        }
-        view.devices.iter().filter(|d| !d.known).count()
+            .view()
+            .unknown_count(now)
     })
 }
 
@@ -2732,7 +2736,7 @@ mod tests {
         // The known list still says it waits, so that the desktop pushes its lists again.
         assert_eq!(
             shared.devices.lock().unwrap().view().known_list,
-            KnownList::Waiting
+            crate::watch::devices::KnownList::Waiting
         );
         // What was restored is what the saver starts from, so that it saves nothing for it.
         let saver = shared.saver.as_ref().expect("a saver");
