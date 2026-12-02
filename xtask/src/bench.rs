@@ -4,7 +4,7 @@
 //! - `--on-pi` runs the loads on the Pi itself, over its loopback, through the API's
 //!   `POST /api/qbp/bench`: the figure of the software and the board, which the Pi's Wi-Fi does not
 //!   limit. It logs in as `cargo xtask update` does (the password piped in, TLS pinned to
-//!   `qberrypi-tls.pem`), and for each class runs a ramp, then a steady load at 80 per cent of the
+//!   `loquat-tls.pem`), and for each class runs a ramp, then a steady load at 80 per cent of the
 //!   most the ramp sustained, each on a connection of its own.
 //! - `--from-here` runs the same loads from this computer over the network: the figure that the
 //!   Wi-Fi allows, which is not the Pi's.
@@ -26,12 +26,12 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{ArgGroup, Args, ValueEnum};
+use loquat::api::bench::{FORWARDED_MAX_QPS, MAX_SECONDS, PATH};
 use qb_bench::cpu::Server;
 use qb_bench::engine::{Engine, Limits, Transport};
 use qb_bench::file::{self, ClassRun, SteadyRate, steady_rate};
 use qb_bench::names::Class;
 use qb_bench::run::{Bounds, FORWARDED_DEFAULT_MAX, Mode, Settings};
-use qberrypi::api::bench::{FORWARDED_MAX_QPS, MAX_SECONDS, PATH};
 use rustls::ClientConfig;
 use serde_json::{Value, json};
 
@@ -52,7 +52,7 @@ pub struct BenchArgs {
     #[arg(long, num_args = 2, value_names = ["A.json", "B.json"],
           conflicts_with_all = ["server", "class", "seconds", "json", "p99_ms"])]
     pub compare: Option<Vec<PathBuf>>,
-    /// The Pi's IPv4 address; without it, net.address of qberrypi.toml
+    /// The Pi's IPv4 address; without it, net.address of loquat.toml
     #[arg(long, value_name = "IPV4")]
     pub server: Option<Ipv4Addr>,
     /// A class to measure; again for more (default: all three)
@@ -407,14 +407,14 @@ pub fn run(root: &Path, args: &BenchArgs, unix_secs: u64, out: &mut dyn Write) -
         let password = hashpw::read_password_from_stdin()?;
         let pem = slot::read_tls_pem(root)?;
         let client = pinned::client_config(&pem)?;
-        let api = SocketAddr::new(IpAddr::V4(address), qberrypi::api::PORT);
+        let api = SocketAddr::new(IpAddr::V4(address), loquat::api::PORT);
         (
             "on-pi",
             on_pi(api, client, &password, &plan, unix_secs, out)?,
         )
     } else {
         let plan = Plan::of(args, false)?;
-        let dns = SocketAddr::new(IpAddr::V4(address), qberrypi::dns::DNS_PORT);
+        let dns = SocketAddr::new(IpAddr::V4(address), loquat::dns::DNS_PORT);
         let p99 = Duration::from_millis(args.p99_ms.max(1));
         ("from-here", from_here(dns, &plan, p99, unix_secs, out)?)
     };
@@ -442,8 +442,8 @@ mod tests {
     use super::*;
     use crate::cert;
     use crate::standin::{PASSWORD, SID, TlsPi, error_reply, json_reply};
+    use loquat::api::http::Request;
     use qb_bench::testserver::{Behaviour, TestServer};
-    use qberrypi::api::http::Request;
     use std::sync::Mutex;
 
     fn pem() -> String {

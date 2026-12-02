@@ -1,6 +1,6 @@
 [package]
 name = "qb-bench"
-description = "A DNS load generator for qberrypi and the servers it is compared with: ramp and steady loads of cached, blocked and forwarded questions, with latency percentiles and CPU use"
+description = "A DNS load generator for loquat and the servers it is compared with: ramp and steady loads of cached, blocked and forwarded questions, with latency percentiles and CPU use"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

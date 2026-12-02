@@ -1,6 +1,6 @@
 [package]
 name = "qb-wpa2"
-description = "WPA2-PSK supplicant for qberrypi: key derivation and the four-way and group-key handshakes as a pure state machine, no I/O"
+description = "WPA2-PSK supplicant for loquat: key derivation and the four-way and group-key handshakes as a pure state machine, no I/O"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

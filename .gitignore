@@ -6,11 +6,14 @@
 /.superpowers/
 /.claude/settings.local.json
 
-# Holds the Wi-Fi passphrase. Use qberrypi.example.toml as the template.
+# Holds the Wi-Fi passphrase. Use loquat.example.toml as the template. The old name stays ignored
+# until xtask has moved the file (it does so once, on any command).
+loquat.toml
 qberrypi.toml
 
 # Holds the API's TLS private key, made once by `cargo xtask make-cert`; the `*` covers the
 # temporary name it is written under.
+/loquat-tls.pem*
 /qberrypi-tls.pem*
 
 # Private outputs (card images and card backups): they hold the Wi-Fi passphrase and the API's

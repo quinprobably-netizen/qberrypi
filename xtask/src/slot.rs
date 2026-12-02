@@ -6,13 +6,13 @@
 //! `SHA256SUMS`: the kernel, the device tree, the initramfs and the four overlay files. The
 //! slot's `config.txt` and `cmdline.txt` are not the folder's (those are the old layout's) but
 //! the texts that [`slot_config_txt`] and [`slot_cmdline_txt`] make, which name the slot; the
-//! owner's `qberrypi.toml` and the API's `qberrypi-tls.pem`, kept as `tls.pem`, complete it.
+//! owner's `loquat.toml` and the API's `loquat-tls.pem`, kept as `tls.pem`, complete it.
 //!
 //! The digest that a build packs in its initramfs for the update to compare is the same for the
 //! slot a and slot b forms of one build ([`boot_files_digest`] says so of a slot's files).
 //!
-//! Nothing here prints or quotes a file's bytes. `qberrypi.toml` holds the Wi-Fi passphrase and
-//! `qberrypi-tls.pem` the API's key, so an error about either names the file and what is wrong
+//! Nothing here prints or quotes a file's bytes. `loquat.toml` holds the Wi-Fi passphrase and
+//! `loquat-tls.pem` the API's key, so an error about either names the file and what is wrong
 //! with it, never what it says.
 
 use std::collections::BTreeMap;
@@ -21,14 +21,15 @@ use std::io::{ErrorKind, Read};
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
-use qberrypi::api::tls;
-use qberrypi::bootpart::TLS_FILE_CAP;
-use qberrypi::config;
-use qberrypi::slots::{self, SLOT_FILES, Slot};
+use loquat::api::tls;
+use loquat::bootpart::TLS_FILE_CAP;
+use loquat::config;
+use loquat::slots::{self, SLOT_FILES, Slot};
 use sha2::{Digest, Sha256};
 
 use crate::build::{slot_cmdline_txt, slot_config_txt};
 use crate::cert::CERT_FILE;
+use crate::private::LOCAL_CONFIG;
 
 /// The boot folder of a build, under the repository root.
 pub const BOOT_FOLDER: &str = "out/qberrypi";
@@ -36,7 +37,8 @@ pub const BOOT_FOLDER: &str = "out/qberrypi";
 /// The list of digests `cargo xtask build` writes in the boot folder.
 const CHECKSUMS: &str = "SHA256SUMS";
 
-/// The owner's configuration, in the top of the repository, and its name in a slot.
+/// The name of the owner's configuration in a slot, which the card keeps from before the rename;
+/// the owner keeps it in the top of the repository as [`LOCAL_CONFIG`].
 pub const CONFIG_FILE: &str = "qberrypi.toml";
 
 /// The name of the API's key and certificate in a slot; `cargo xtask make-cert` makes them in the
@@ -133,9 +135,9 @@ impl Build {
         tls_pem: &[u8],
     ) -> Result<Vec<(String, Vec<u8>)>> {
         let text = std::str::from_utf8(config)
-            .map_err(|_| anyhow!("{CONFIG_FILE} is not a valid configuration: it is not text"))?;
+            .map_err(|_| anyhow!("{LOCAL_CONFIG} is not a valid configuration: it is not text"))?;
         let xohms = config::touch_xohms(text)
-            .map_err(|error| anyhow!("{CONFIG_FILE} is not a valid configuration: {error}"))?;
+            .map_err(|error| anyhow!("{LOCAL_CONFIG} is not a valid configuration: {error}"))?;
         Ok(SLOT_FILES
             .into_iter()
             .map(|name| {
@@ -153,11 +155,11 @@ impl Build {
 }
 
 /// The eleven files of `slot` from the build in `root`'s `out/qberrypi/` and the owner's
-/// `qberrypi.toml` and `qberrypi-tls.pem` in the top of `root`, in the order of [`SLOT_FILES`].
+/// `loquat.toml` and `loquat-tls.pem` in the top of `root`, in the order of [`SLOT_FILES`].
 ///
 /// The slot's `config.txt` and `cmdline.txt` name it; the other nine do not depend on the slot.
 /// The errors are those of [`Build::read`], [`read_config`] and [`read_tls_pem`]: they say what
-/// to run, and none quotes `qberrypi.toml` or the key.
+/// to run, and none quotes `loquat.toml` or the key.
 #[allow(
     dead_code,
     reason = "the tests make a slot's files from a checkout; `image` and `update` read their inputs once and use `Build::slot_files`"
@@ -198,20 +200,20 @@ pub fn boot_files_digest(files: &[(String, Vec<u8>)]) -> Result<String> {
     .map_err(|reason| anyhow!("the digest of the boot files: {reason}"))
 }
 
-/// Reads the owner's `qberrypi.toml` from the top of `root` and checks that qberrypi parses it.
+/// Reads the owner's `loquat.toml` from the top of `root` and checks that qberrypi parses it.
 ///
 /// The error names the key at fault and never quotes the file; for a file that cannot be read it
 /// names the file and says why.
 pub fn read_config(root: &Path) -> Result<String> {
-    let path = root.join(CONFIG_FILE);
+    let path = root.join(LOCAL_CONFIG);
     let text =
         fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
     config::parse(&text)
-        .map_err(|error| anyhow!("{CONFIG_FILE} is not a valid configuration: {error}"))?;
+        .map_err(|error| anyhow!("{LOCAL_CONFIG} is not a valid configuration: {error}"))?;
     Ok(text)
 }
 
-/// Reads `qberrypi-tls.pem` from the top of `root`, the API's key and certificate, and checks
+/// Reads `loquat-tls.pem` from the top of `root`, the API's key and certificate, and checks
 /// that qberrypi could serve it: that it is no larger than the Pi reads
 /// (`bootpart::TLS_FILE_CAP`), and that the API's TLS setup takes it and finds a certificate.
 ///
@@ -259,7 +261,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::build::sha256sums;
-    use qberrypi::slots::DEFAULT_TOUCH_XOHMS;
+    use loquat::slots::DEFAULT_TOUCH_XOHMS;
     use std::net::Ipv4Addr;
 
     /// The name and bytes of each file of a fixture build, which hold their own name so that a
@@ -277,7 +279,7 @@ pub(crate) mod tests {
     ];
 
     /// The configuration the repository ships as its example, for a Pi at 192.0.2.53.
-    pub(crate) const CONFIG: &str = include_str!("../../qberrypi.example.toml");
+    pub(crate) const CONFIG: &str = include_str!("../../loquat.example.toml");
 
     /// A boot folder as `cargo xtask build` writes it: each file holds its own name, and
     /// `SHA256SUMS` lists them all.
@@ -299,7 +301,7 @@ pub(crate) mod tests {
     pub(crate) fn checkout() -> (tempfile::TempDir, String) {
         let root = tempfile::tempdir().unwrap();
         write_build(&root.path().join(BOOT_FOLDER));
-        fs::write(root.path().join(CONFIG_FILE), CONFIG).unwrap();
+        fs::write(root.path().join(LOCAL_CONFIG), CONFIG).unwrap();
         let pem = made_pem();
         fs::write(root.path().join(CERT_FILE), &pem).unwrap();
         (root, pem)
@@ -407,7 +409,7 @@ pub(crate) mod tests {
         let (root, _) = checkout();
         let digest = boot_files_digest(&slot_files(root.path(), Slot::A).unwrap()).unwrap();
         fs::write(
-            root.path().join(CONFIG_FILE),
+            root.path().join(LOCAL_CONFIG),
             format!("{CONFIG}\n[panel]\ntouch_xohms = 40\n"),
         )
         .unwrap();
@@ -447,11 +449,11 @@ pub(crate) mod tests {
                 .slot_files(Slot::A, config.as_bytes(), b"pem")
                 .unwrap_err();
             let e = format!("{e:#}");
-            assert!(e.contains(CONFIG_FILE) && e.contains(says), "{e}");
+            assert!(e.contains(LOCAL_CONFIG) && e.contains(says), "{e}");
             assert!(!e.contains("example-passphrase"), "{e}");
         }
         let e = build.slot_files(Slot::A, b"\xff\xfe", b"pem").unwrap_err();
-        assert!(format!("{e:#}").contains(CONFIG_FILE), "{e:#}");
+        assert!(format!("{e:#}").contains(LOCAL_CONFIG), "{e:#}");
     }
 
     #[test]
@@ -578,7 +580,7 @@ pub(crate) mod tests {
         for (missing, expect) in [
             (BOOT_FOLDER, "cargo xtask build"),
             (CERT_FILE, "cargo xtask make-cert"),
-            (CONFIG_FILE, "qberrypi.toml"),
+            (LOCAL_CONFIG, "loquat.toml"),
         ] {
             let (root, _) = checkout();
             let path = root.path().join(missing);
@@ -598,12 +600,12 @@ pub(crate) mod tests {
     fn a_configuration_that_does_not_parse_is_refused_without_quoting_it() {
         let (root, _) = checkout();
         let bad = CONFIG.replace("country = \"US\"", "country = \"canary-value-77\"");
-        fs::write(root.path().join(CONFIG_FILE), &bad).unwrap();
+        fs::write(root.path().join(LOCAL_CONFIG), &bad).unwrap();
 
         let e = slot_files(root.path(), Slot::A).unwrap_err();
 
         let e = format!("{e:#}");
-        assert!(e.contains("qberrypi.toml"), "{e}");
+        assert!(e.contains("loquat.toml"), "{e}");
         assert!(!e.contains("canary-value-77"), "{e}");
     }
 

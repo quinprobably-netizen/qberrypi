@@ -1,7 +1,7 @@
 //! `cargo xtask make-cert`: qberrypi's own TLS certificate for the Pi-hole API, made once on this
 //! PC.
 //!
-//! The file is `qberrypi-tls.pem` beside `qberrypi.toml`: the PKCS#8 key, then the certificate. It
+//! The file is `loquat-tls.pem` beside `loquat.toml`: the PKCS#8 key, then the certificate. It
 //! holds a secret, so it is git-ignored, written with mode 0600 and never copied into `out/`; the
 //! only things this command prints are the file's name and its pin, the SHA-256 of the
 //! certificate, which is public. A certificate made on the Pi could not stand: the card is never
@@ -14,8 +14,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
-use qberrypi::api::tls;
-use qberrypi::config;
+use loquat::api::tls;
+use loquat::config;
 use rcgen::string::Ia5String;
 use rcgen::{
     CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_ECDSA_P256_SHA256, SanType,
@@ -27,13 +27,13 @@ use zeroize::Zeroizing;
 use crate::deploy::write_private_new;
 
 /// The file that holds the key and the certificate, in the top of the repository.
-pub const CERT_FILE: &str = "qberrypi-tls.pem";
+pub const CERT_FILE: &str = "loquat-tls.pem";
 
 /// The configuration that names the host and its address.
-const CONFIG_FILE: &str = "qberrypi.toml";
+const CONFIG_FILE: &str = crate::private::LOCAL_CONFIG;
 
 /// What the file is written under before it gets its name; `.gitignore` covers it.
-const PART_FILE: &str = "qberrypi-tls.pem.part";
+const PART_FILE: &str = "loquat-tls.pem.part";
 
 /// How long before it was made the certificate is already valid, in seconds: room for a PC whose
 /// clock runs a little behind the Pi's.
@@ -87,7 +87,7 @@ fn random_serial() -> Result<[u8; 16]> {
     Ok(serial)
 }
 
-/// Makes `qberrypi-tls.pem` in `root` from the host name and the address in its `qberrypi.toml`,
+/// Makes `loquat-tls.pem` in `root` from the host name and the address in its `loquat.toml`,
 /// and prints its pin.
 ///
 /// A file that is there stays, with an error, unless `replace` is set: qnet is pinned to the
@@ -179,7 +179,7 @@ mod tests {
     use x509_parser::extensions::GeneralName;
     use x509_parser::pem::Pem;
 
-    const EXAMPLE: &str = include_str!("../../qberrypi.example.toml");
+    const EXAMPLE: &str = include_str!("../../loquat.example.toml");
 
     /// The DER of the certificate in `pem`.
     fn certificate_der(pem: &str) -> Vec<u8> {
@@ -262,10 +262,10 @@ mod tests {
         assert!(first.contains("-----BEGIN CERTIFICATE-----"));
     }
 
-    /// A repository root that has the example `qberrypi.toml`.
+    /// A repository root that has the example `loquat.toml`.
     fn root() -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("qberrypi.toml"), EXAMPLE).unwrap();
+        fs::write(root.path().join("loquat.toml"), EXAMPLE).unwrap();
         root
     }
 
@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn an_existing_certificate_is_kept_unless_replace_is_asked() {
         let root = root();
-        let file = root.path().join("qberrypi-tls.pem");
+        let file = root.path().join("loquat-tls.pem");
 
         let (result, said) = made(false, root.path());
         result.unwrap();
@@ -294,7 +294,7 @@ mod tests {
         assert_eq!(
             said,
             format!(
-                "make-cert: wrote qberrypi-tls.pem; pin qnet to this certificate (SHA-256): {pin}\n"
+                "make-cert: wrote loquat-tls.pem; pin qnet to this certificate (SHA-256): {pin}\n"
             )
         );
 
@@ -303,7 +303,7 @@ mod tests {
         let error = format!("{:#}", result.unwrap_err());
         assert_eq!(
             error,
-            "qberrypi-tls.pem exists; --replace makes a new one, and qnet must then be pinned again"
+            "loquat-tls.pem exists; --replace makes a new one, and qnet must then be pinned again"
         );
         assert_eq!(said, "");
         assert_eq!(fs::read(&file).unwrap(), first);
@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(
             said,
             format!(
-                "make-cert: wrote qberrypi-tls.pem; pin qnet to this certificate (SHA-256): {new_pin}\n\
+                "make-cert: wrote loquat-tls.pem; pin qnet to this certificate (SHA-256): {new_pin}\n\
                  make-cert: the old certificate is no longer used: qnet must be pinned again\n"
             )
         );
@@ -331,7 +331,7 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
         names.sort();
-        assert_eq!(names, ["qberrypi-tls.pem", "qberrypi.toml"]);
+        assert_eq!(names, ["loquat-tls.pem", "loquat.toml"]);
     }
 
     #[test]
@@ -340,7 +340,7 @@ mod tests {
         let (result, said) = made(true, root.path());
         result.unwrap();
         assert!(
-            said.starts_with("make-cert: wrote qberrypi-tls.pem;"),
+            said.starts_with("make-cert: wrote loquat-tls.pem;"),
             "{said}"
         );
         assert_eq!(said.lines().count(), 1, "{said}");
@@ -356,9 +356,9 @@ mod tests {
             text, EXAMPLE,
             "the example has no such host name or address"
         );
-        fs::write(root.path().join("qberrypi.toml"), text).unwrap();
+        fs::write(root.path().join("loquat.toml"), text).unwrap();
         made(false, root.path()).0.unwrap();
-        let pem = fs::read_to_string(root.path().join("qberrypi-tls.pem")).unwrap();
+        let pem = fs::read_to_string(root.path().join("loquat-tls.pem")).unwrap();
         let der = certificate_der(&pem);
         let (_, cert) = x509_parser::parse_x509_certificate(&der).unwrap();
         assert_eq!(
@@ -390,7 +390,7 @@ mod tests {
         let root = root();
         let (result, said) = made(false, root.path());
         result.unwrap();
-        let pem = fs::read_to_string(root.path().join("qberrypi-tls.pem")).unwrap();
+        let pem = fs::read_to_string(root.path().join("loquat-tls.pem")).unwrap();
         let key_lines: Vec<&str> = pem
             .split("-----BEGIN CERTIFICATE-----")
             .next()
@@ -415,7 +415,7 @@ mod tests {
         shown(&said);
         // A configuration that does not parse is refused by the key it fails on, not quoted.
         fs::write(
-            root.path().join("qberrypi.toml"),
+            root.path().join("loquat.toml"),
             EXAMPLE.replace("country = \"US\"", "country = \"canary-value-41\""),
         )
         .unwrap();
@@ -428,12 +428,12 @@ mod tests {
     #[test]
     fn without_a_usable_configuration_nothing_is_written() {
         let root = tempfile::tempdir().unwrap();
-        // No qberrypi.toml at all.
+        // No loquat.toml at all.
         let (result, _) = made(false, root.path());
         let error = format!("{:#}", result.unwrap_err());
-        assert!(error.contains("qberrypi.toml"), "{error}");
+        assert!(error.contains("loquat.toml"), "{error}");
         // One that does not parse.
-        fs::write(root.path().join("qberrypi.toml"), "this is not toml").unwrap();
+        fs::write(root.path().join("loquat.toml"), "this is not toml").unwrap();
         assert!(made(false, root.path()).0.is_err());
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     }
@@ -446,7 +446,7 @@ mod tests {
         fs::write(&outside, "OUTSIDE").unwrap();
 
         // A link where the certificate goes is a file that is there: without --replace it stays.
-        let file = root.path().join("qberrypi-tls.pem");
+        let file = root.path().join("loquat-tls.pem");
         symlink(&outside, &file).unwrap();
         assert!(made(false, root.path()).0.is_err());
         assert!(fs::symlink_metadata(&file).unwrap().is_symlink());
@@ -458,31 +458,31 @@ mod tests {
         // A link where the temporary name goes, as an earlier run or someone else left it, is
         // not written through either.
         fs::remove_file(&file).unwrap();
-        symlink(&outside, root.path().join("qberrypi-tls.pem.part")).unwrap();
+        symlink(&outside, root.path().join("loquat-tls.pem.part")).unwrap();
         made(false, root.path()).0.unwrap();
         assert_eq!(fs::read_to_string(&outside).unwrap(), "OUTSIDE");
         assert_eq!(mode(&file), 0o600);
-        assert!(!root.path().join("qberrypi-tls.pem.part").exists());
+        assert!(!root.path().join("loquat-tls.pem.part").exists());
     }
 
     #[test]
     fn a_failure_leaves_no_temporary_and_the_old_file_as_it_was() {
         let root = root();
-        let file = root.path().join("qberrypi-tls.pem");
+        let file = root.path().join("loquat-tls.pem");
         // A folder where the file goes cannot be replaced by a rename.
         fs::create_dir(&file).unwrap();
         fs::write(file.join("inside"), "x").unwrap();
         let (result, _) = made(true, root.path());
         assert!(result.is_err());
         assert!(file.join("inside").exists());
-        assert!(!root.path().join("qberrypi-tls.pem.part").exists());
+        assert!(!root.path().join("loquat-tls.pem.part").exists());
 
         // An old file stays the same bytes when the new one cannot be made: a stale temporary
         // that is a folder cannot be cleared.
         fs::remove_dir_all(&file).unwrap();
         made(false, root.path()).0.unwrap();
         let old = fs::read(&file).unwrap();
-        fs::create_dir(root.path().join("qberrypi-tls.pem.part")).unwrap();
+        fs::create_dir(root.path().join("loquat-tls.pem.part")).unwrap();
         assert!(made(true, root.path()).0.is_err());
         assert_eq!(fs::read(&file).unwrap(), old);
     }

@@ -47,9 +47,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 
-use qberrypi::bootpart;
-use qberrypi::config::Fault;
-use qberrypi::slots::{self, DEFAULT_TOUCH_XOHMS, Marker, Mode, Slot};
+use loquat::bootpart;
+use loquat::config::Fault;
+use loquat::slots::{self, DEFAULT_TOUCH_XOHMS, Marker, Mode, Slot};
 
 use crate::build::{CMDLINE_TXT, CONFIG_TXT, read_build_epoch, slot_config_txt};
 use crate::image::{card_files, stand_in_firmware};
@@ -262,9 +262,9 @@ const SYSTEM_LOG: &str = "qberrypi/log.txt";
 /// made for the run, which is never written anywhere but the image.
 const TLS_PEM: &str = "qberrypi/tls.pem";
 /// The password of the API in the scenarios that serve it: the one the guest's self-test logs in
-/// with (`qberrypi::selftest::API_PASSWORD`). It is no secret: the card of a QEMU run is a
+/// with (`loquat::selftest::API_PASSWORD`). It is no secret: the card of a QEMU run is a
 /// throwaway, and the hash has a salt of zeros.
-const API_PASSWORD: &[u8] = qberrypi::selftest::API_PASSWORD.as_bytes();
+const API_PASSWORD: &[u8] = loquat::selftest::API_PASSWORD.as_bytes();
 /// The log that a slot's build keeps in its own folder when `debug.log_to_sd` is on.
 const SLOT_LOG: &str = "log.txt";
 
@@ -281,7 +281,7 @@ const STATE_MAGIC: &[u8; 8] = b"QBPSTATE";
 const SLOT_TLS_STAND_IN: &[u8] = b"A stand-in for the API's key: no scenario serves the API.\n";
 
 /// The template the scenarios make their `qberrypi.toml` from, under the repository root.
-const EXAMPLE_CONFIG: &str = "qberrypi.example.toml";
+const EXAMPLE_CONFIG: &str = crate::private::EXAMPLE_CONFIG;
 /// The Wi-Fi passphrase of the template. No boot may show it anywhere.
 const PASSPHRASE: &str = "example-passphrase";
 
@@ -540,7 +540,7 @@ enum Machine {
     /// `KERNEL_ARGS`, and the argument that has init ask its DNS and status servers over loopback.
     DnsSelftest,
     /// `KERNEL_ARGS`, and the argument that has init put settings through the API and ask the owner's
-    /// restart, or find them restored (`qberrypi::selftest::persist`).
+    /// restart, or find them restored (`loquat::selftest::persist`).
     PersistSelftest,
 }
 
@@ -552,8 +552,8 @@ impl Machine {
             Self::NoConsole => KERNEL_ARGS_NO_CONSOLE.to_owned(),
             Self::WithWatchdog => KERNEL_ARGS_WITH_WATCHDOG.to_owned(),
             Self::Shipped => format!("{} {QEMU_NEEDS}", CMDLINE_TXT.trim()),
-            Self::DnsSelftest => format!("{KERNEL_ARGS} {}", qberrypi::selftest::DNS_ARG),
-            Self::PersistSelftest => format!("{KERNEL_ARGS} {}", qberrypi::selftest::PERSIST_ARG),
+            Self::DnsSelftest => format!("{KERNEL_ARGS} {}", loquat::selftest::DNS_ARG),
+            Self::PersistSelftest => format!("{KERNEL_ARGS} {}", loquat::selftest::PERSIST_ARG),
         }
     }
 }
@@ -1576,7 +1576,7 @@ impl Evidence {
             number,
             format!(
                 "{STATE_A} and {STATE_B} are on the card, each {} bytes, and {} begin{} with {}",
-                qberrypi::state::format::FILE_SIZE,
+                loquat::state::format::FILE_SIZE,
                 framed.join(" and "),
                 if framed.len() == 1 { "s" } else { "" },
                 String::from_utf8_lossy(STATE_MAGIC)
@@ -1587,7 +1587,7 @@ impl Evidence {
                     let Some(facts) = files.get(path) else {
                         return Err(format!("{path} is not there"));
                     };
-                    if facts.size != qberrypi::state::format::FILE_SIZE as u64 {
+                    if facts.size != loquat::state::format::FILE_SIZE as u64 {
                         return Err(format!("{path} is {} bytes", facts.size));
                     }
                 }
@@ -1604,7 +1604,7 @@ impl Evidence {
 
 /// The first words of init's banner, which go before the build time.
 fn banner_start() -> String {
-    format!("qberrypi {} (build ", qberrypi::VERSION)
+    format!("qberrypi {} (build ", loquat::VERSION)
 }
 
 fn one_shot_conditions(evidence: &Evidence) -> Vec<Condition> {
@@ -2178,7 +2178,7 @@ fn settings_survive_conditions(evidence: &Evidence) -> Vec<Condition> {
     ]
 }
 
-/// Makes the scenarios from the text of `qberrypi.example.toml`.
+/// Makes the scenarios from the text of `loquat.example.toml`.
 fn scenarios(example: &str) -> Result<Vec<Scenario>> {
     // The supervisor starts the components only after the wait for `wlan0`, 20 s in QEMU, and the
     // DNS service listens once the snapshot is loaded, which in QEMU takes a second or more. The
@@ -2301,7 +2301,7 @@ fn scenarios(example: &str) -> Result<Vec<Scenario>> {
 
     // What the scenarios are about is in these switches, so they are read back.
     let switches = |text: &str| {
-        qberrypi::config::parse(text)
+        loquat::config::parse(text)
             .map(|cfg| cfg.debug)
             .map(|debug| {
                 (
@@ -2323,14 +2323,14 @@ fn scenarios(example: &str) -> Result<Vec<Scenario>> {
     {
         bail!("{EXAMPLE_CONFIG} did not take the scenarios' debug settings");
     }
-    match qberrypi::config::parse(&broken) {
+    match loquat::config::parse(&broken) {
         Err(error) if error.key == "(syntax)" => {}
         Err(error) => bail!("the broken configuration is refused for something else: {error}"),
         Ok(_) => bail!("the broken configuration is a valid one"),
     }
     // The trial switches too: what a slot does on trial is in them.
     let trial_switches = |text: &str| {
-        qberrypi::config::parse(text)
+        loquat::config::parse(text)
             .map(|cfg| cfg.debug)
             .map(|debug| {
                 (
@@ -2350,7 +2350,7 @@ fn scenarios(example: &str) -> Result<Vec<Scenario>> {
     // What the settings scenario is about: the settings are kept, the API is served, 85 s in the boot
     // returns, and the nights that its self-test sets are not the one the configuration has.
     for (text, confirm) in [(&persist_a, (0, false)), (&persist_b, (5, true))] {
-        let cfg = qberrypi::config::parse(text)
+        let cfg = loquat::config::parse(text)
             .map_err(|error| anyhow!("{EXAMPLE_CONFIG}, edited for a scenario: {error}"))?;
         let kept = (cfg.state.persist, cfg.api.is_some(), cfg.panel_boot.night);
         let timing = (
@@ -2773,7 +2773,7 @@ struct Build {
 ///
 /// Made for the run and kept nowhere but on the image: the key is never written to the repository.
 fn card_certificate(system_config: &str, now_unix: u64) -> Result<Option<String>> {
-    match qberrypi::config::parse(system_config) {
+    match loquat::config::parse(system_config) {
         Ok(cfg) if cfg.api.is_some() => {
             crate::cert::make(&cfg.hostname, cfg.net.address.addr, now_unix).map(Some)
         }
@@ -3028,10 +3028,10 @@ fn file_sha256(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
     use crate::build::{CMDLINE_TXT, sha256sums};
-    use qberrypi::bootpart::{Restore, restore_pios_config};
+    use loquat::bootpart::{Restore, restore_pios_config};
     use std::ffi::OsStr;
 
-    const EXAMPLE: &str = include_str!("../../qberrypi.example.toml");
+    const EXAMPLE: &str = include_str!("../../loquat.example.toml");
 
     /// A stand-in for QEMU: a shell that runs `script`.
     fn shell(script: &str) -> Command {
@@ -3405,7 +3405,7 @@ mod tests {
             .position(|line| line.contains(PASSPHRASE))
             .unwrap()
             + 1;
-        let error = qberrypi::config::parse(&broken.system_config).unwrap_err();
+        let error = loquat::config::parse(&broken.system_config).unwrap_err();
         assert_eq!(error.key, "(syntax)");
         assert!(
             error
@@ -3535,8 +3535,8 @@ mod tests {
     #[test]
     fn the_dns_scenario_denies_the_self_tests_name_and_gives_it_time() {
         let all = scenarios(EXAMPLE).unwrap();
-        let cfg = qberrypi::config::parse(&all[6].system_config).unwrap();
-        assert_eq!(cfg.dns.deny, [qberrypi::selftest::DENIED]);
+        let cfg = loquat::config::parse(&all[6].system_config).unwrap();
+        assert_eq!(cfg.dns.deny, [loquat::selftest::DENIED]);
         assert_eq!(
             (
                 cfg.debug.one_shot,
@@ -3547,16 +3547,12 @@ mod tests {
         );
         assert_eq!(
             Machine::DnsSelftest.kernel_args(),
-            format!("{KERNEL_ARGS} {}", qberrypi::selftest::DNS_ARG)
+            format!("{KERNEL_ARGS} {}", loquat::selftest::DNS_ARG)
         );
         assert!(
             all.iter()
                 .filter(|s| s.name != "dns without a network")
-                .all(|s| {
-                    !s.machine
-                        .kernel_args()
-                        .contains(qberrypi::selftest::DNS_ARG)
-                })
+                .all(|s| { !s.machine.kernel_args().contains(loquat::selftest::DNS_ARG) })
         );
     }
 
@@ -3567,7 +3563,7 @@ mod tests {
         for scenario in &all {
             let cert = card_certificate(&scenario.system_config, 1_800_000_000).unwrap();
             // The one that is not TOML at all has no configuration to read.
-            let api = qberrypi::config::parse(&scenario.system_config)
+            let api = loquat::config::parse(&scenario.system_config)
                 .ok()
                 .and_then(|cfg| cfg.api);
             if scenario.name == "dns without a network" || scenario.name == SETTINGS_SCENARIO {
@@ -3578,7 +3574,7 @@ mod tests {
                 assert!(hash.verify(b"qemu"));
                 // The certificate fits its hostname and address, and the server takes it.
                 let pem = cert.expect("its card holds a certificate");
-                assert!(qberrypi::api::tls::server_config(pem.as_bytes()).is_ok());
+                assert!(loquat::api::tls::server_config(pem.as_bytes()).is_ok());
             } else {
                 assert!(api.is_none(), "{}", scenario.name);
                 assert_eq!(cert, None, "{}", scenario.name);
@@ -3614,7 +3610,7 @@ mod tests {
             ]
         );
         for text in [&scenario.system_config, &plan.config_b] {
-            let cfg = qberrypi::config::parse(text).unwrap();
+            let cfg = loquat::config::parse(text).unwrap();
             assert!(cfg.state.persist && cfg.api.is_some());
             // The night that the self-test sets is not the configuration's, or a restore would be
             // told from nothing.
@@ -3624,13 +3620,13 @@ mod tests {
         // The self-test is its own argument, beside the usual ones and never with the DNS one.
         let args = scenario.machine.kernel_args();
         assert_eq!(args, format!("{KERNEL_ARGS} qberrypi.selftest.persist"));
-        assert!(!args.contains(qberrypi::selftest::DNS_ARG));
+        assert!(!args.contains(loquat::selftest::DNS_ARG));
         for other in all.iter().filter(|s| s.name != SETTINGS_SCENARIO) {
             assert!(
                 !other
                     .machine
                     .kernel_args()
-                    .contains(qberrypi::selftest::PERSIST_ARG),
+                    .contains(loquat::selftest::PERSIST_ARG),
                 "{}",
                 other.name
             );
@@ -3790,7 +3786,7 @@ mod tests {
              [  40.000] INFO  returning\n\
              [   42.1] reboot: Restarting system\n\
              [   42.2] Reboot failed -- System halted\n",
-            qberrypi::VERSION
+            loquat::VERSION
         )
     }
 
@@ -3809,7 +3805,7 @@ mod tests {
                  [  22.320] INFO  panel: modules: inserted spi-bcm2835, backlight, fbtft, fb_ili9486, ads7846\n\
                  [  24.350] WARN  panel: no fb_ili9486 framebuffer; running without it\n\
                  [  40.000] INFO  returning\n",
-                qberrypi::VERSION
+                loquat::VERSION
             )),
             image_before: "aa".to_owned(),
             image_after: "bb".to_owned(),
@@ -4206,7 +4202,7 @@ mod tests {
             "[   0.001] INFO  qberrypi {} (build 1700000000)\n\
              [   0.025] ERROR qberrypi.toml: (syntax): not valid TOML at line 5, column 36\n\
              [   0.041] INFO  config.txt: Restored\n",
-            qberrypi::VERSION
+            loquat::VERSION
         );
         Evidence {
             serial: format!(
@@ -4365,7 +4361,7 @@ mod tests {
     /// The text of `PANIC_LINE`, as a macro so that `PANIC_ENDING` can be built from it with `concat!`.
     macro_rules! panic_line {
         () => {
-            "ERROR panic at crates/qberrypi/src/fault.rs:78:5: fault: panic"
+            "ERROR panic at crates/loquat/src/fault.rs:78:5: fault: panic"
         };
     }
 
@@ -4466,7 +4462,7 @@ mod tests {
     fn the_no_association_scenario_has_no_return_of_its_own_and_every_other_returns_first() {
         let all = scenarios(EXAMPLE).unwrap();
         let debug_of = |scenario: &Scenario| {
-            qberrypi::config::parse(&scenario.system_config)
+            loquat::config::parse(&scenario.system_config)
                 .map(|cfg| cfg.debug)
                 .ok()
         };
@@ -4479,7 +4475,7 @@ mod tests {
                 debug.return_after_secs,
                 debug.fault
             ),
-            (true, true, 0, qberrypi::config::Fault::NoWifi)
+            (true, true, 0, loquat::config::Fault::NoWifi)
         );
         assert_eq!(scenario.machine, Machine::Usual);
         assert!(scenario.note.is_none());
@@ -4572,7 +4568,7 @@ mod tests {
             .iter()
             .find(|s| s.name == "permanent, crash loop")
             .unwrap();
-        let debug = qberrypi::config::parse(&scenario.system_config)
+        let debug = loquat::config::parse(&scenario.system_config)
             .unwrap()
             .debug;
 
@@ -4583,7 +4579,7 @@ mod tests {
                 debug.return_after_secs,
                 debug.fault
             ),
-            (false, false, 60, qberrypi::config::Fault::CrashLoop)
+            (false, false, 60, loquat::config::Fault::CrashLoop)
         );
         assert_eq!(scenario.machine, Machine::Usual);
         assert!(scenario.note.is_none());
@@ -4704,11 +4700,11 @@ mod tests {
     fn the_provoked_failure_scenarios_name_their_fault_and_run_a_minute_on_the_usual_machine() {
         let all = scenarios(EXAMPLE).unwrap();
         for (name, fault) in [
-            ("crash loop", qberrypi::config::Fault::CrashLoop),
-            ("panic", qberrypi::config::Fault::Panic),
+            ("crash loop", loquat::config::Fault::CrashLoop),
+            ("panic", loquat::config::Fault::Panic),
         ] {
             let scenario = all.iter().find(|s| s.name == name).unwrap();
-            let debug = qberrypi::config::parse(&scenario.system_config)
+            let debug = loquat::config::parse(&scenario.system_config)
                 .unwrap()
                 .debug;
             assert_eq!(
@@ -4726,7 +4722,7 @@ mod tests {
         }
         // No other scenario provokes anything.
         for scenario in &all {
-            if let Ok(cfg) = qberrypi::config::parse(&scenario.system_config)
+            if let Ok(cfg) = loquat::config::parse(&scenario.system_config)
                 && !matches!(
                     scenario.name,
                     "crash loop" | "panic" | "no association" | "permanent, crash loop"
@@ -4734,7 +4730,7 @@ mod tests {
             {
                 assert_eq!(
                     cfg.debug.fault,
-                    qberrypi::config::Fault::None,
+                    loquat::config::Fault::None,
                     "{}",
                     scenario.name
                 );
@@ -4758,7 +4754,7 @@ mod tests {
              [  20.250] INFO  regulatory: country US, as configured\n\
              [  20.255] WARN  wifi: wlan0 is absent, not joining\n\
              [  20.265] INFO  returning\n",
-            qberrypi::VERSION
+            loquat::VERSION
         )
     }
 
@@ -4801,7 +4797,7 @@ mod tests {
                 "config.txt on the card equals config.pios.txt",
                 &format!(
                     "qberrypi/log.txt on the card has `qberrypi {} (build `",
-                    qberrypi::VERSION
+                    loquat::VERSION
                 ),
                 "qberrypi/log.txt on the card has `INFO  regulatory: country US, as configured`",
                 "qberrypi/log.txt on the card has `INFO  returning`",
@@ -4821,7 +4817,7 @@ mod tests {
              [   0.003] INFO  qberrypi {} (build 1700000000)\n\
              [   0.005] ERROR /dev/console: No such device (os error 19)\n\
              [   0.050] INFO  config.txt: Restored\n",
-            qberrypi::VERSION
+            loquat::VERSION
         ));
 
         let conditions = no_console_conditions(&evidence);
@@ -4857,7 +4853,7 @@ mod tests {
                  [   0.001] INFO  qberrypi {} (build 1700000000)\n\
                  [   0.008] INFO  clock: set to the build time\n\
                  [   0.050] INFO  config.txt: Restored\n",
-                qberrypi::VERSION
+                loquat::VERSION
             ),
             exited: true,
             // Saved with the restore, before the watchdog was armed.
@@ -4866,7 +4862,7 @@ mod tests {
                  [   0.001] INFO  qberrypi {} (build 1700000000)\n\
                  [   0.008] INFO  clock: set to the build time\n\
                  [   0.050] INFO  config.txt: Restored\n",
-                qberrypi::VERSION
+                loquat::VERSION
             )),
             ..good_evidence()
         }
@@ -4905,7 +4901,7 @@ mod tests {
                 "config.txt on the card equals config.pios.txt",
                 &format!(
                     "qberrypi/log.txt on the card has `qberrypi {} (build `",
-                    qberrypi::VERSION
+                    loquat::VERSION
                 ),
                 "qberrypi/log.txt on the card has `INFO  config.txt: Restored`",
                 ONE_BOOT_OF_THIS_BUILD,
@@ -4928,7 +4924,7 @@ mod tests {
             [
                 &format!(
                     "qberrypi/log.txt on the card has `qberrypi {} (build `",
-                    qberrypi::VERSION
+                    loquat::VERSION
                 ),
                 "qberrypi/log.txt on the card has `INFO  config.txt: Restored`",
                 ONE_BOOT_OF_THIS_BUILD,
@@ -5057,7 +5053,7 @@ mod tests {
                 "config.txt on the card equals config.pios.txt",
                 &format!(
                     "qberrypi/log.txt on the card has `qberrypi {} (build `",
-                    qberrypi::VERSION
+                    loquat::VERSION
                 ),
                 "qberrypi/log.txt on the card has `INFO  regulatory: country US, as configured`",
                 "qberrypi/log.txt on the card has `INFO  returning`",
@@ -6326,7 +6322,7 @@ mod tests {
              {middle}\
              [   42.1] reboot: Restarting system\n\
              [   42.2] Reboot failed -- System halted\n",
-            qberrypi::VERSION
+            loquat::VERSION
         )
     }
 
@@ -6402,7 +6398,7 @@ mod tests {
              {software}\
              [  20.494] INFO  supervisor: started trial\n\
              [  21.638] INFO  update: trial: waiting for wifi, clock, upstream, time\n\
-             [  23.513] ERROR panic at crates/qberrypi/src/fault.rs:298:5: fault: trial panic\n"
+             [  23.513] ERROR panic at crates/loquat/src/fault.rs:298:5: fault: trial panic\n"
         )
     }
 
@@ -6476,7 +6472,7 @@ mod tests {
     /// is new and both copies are there, b still the fill), `2` after the boot whose saver writes copy
     /// b (the log and copy b are other), `3` after the boot that restores it (only the log is other).
     fn settings_files(moment: usize) -> Files {
-        let size = qberrypi::state::format::FILE_SIZE as u64;
+        let size = loquat::state::format::FILE_SIZE as u64;
         let mut files = Files::new();
         let mut put = |path: &str, size: u64, head: &[u8], digest: &str| {
             files.insert(path.to_owned(), facts_of(size, head, digest));
@@ -6755,7 +6751,7 @@ mod tests {
             ("boot 2: the only files that changed", |e| {
                 let files = e.boots[1].card.files.as_mut().unwrap();
                 *files.get_mut(STATE_B).unwrap() = facts_of(
-                    qberrypi::state::format::FILE_SIZE as u64,
+                    loquat::state::format::FILE_SIZE as u64,
                     b"fillfill",
                     "fill b",
                 );
@@ -7276,7 +7272,7 @@ mod tests {
             }
             for config in configs {
                 // The broken scenario's file is not TOML; it never makes a slot.
-                if let Ok(ohms) = qberrypi::config::touch_xohms(&config) {
+                if let Ok(ohms) = loquat::config::touch_xohms(&config) {
                     assert_eq!(ohms, DEFAULT_TOUCH_XOHMS, "{}", scenario.name);
                 } else {
                     assert!(
@@ -7345,7 +7341,7 @@ mod tests {
             );
         }
         // Read back as the configuration, which is what the scenarios are about.
-        let debug = |text: &str| qberrypi::config::parse(text).unwrap().debug;
+        let debug = |text: &str| loquat::config::parse(text).unwrap().debug;
         let (a, b) = (debug(&confirms.system_config), debug(&slot_b(confirms)));
         assert_eq!(
             (a.one_shot, a.log_to_sd, a.return_after_secs),

@@ -168,7 +168,7 @@ pub const PACKAGES: &[Package] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use qberrypi::modules::{DEFAULT_TABLE, ModuleTable};
+    use loquat::modules::{DEFAULT_TABLE, ModuleTable};
     use std::collections::HashSet;
     use std::path::{Component, Path};
 

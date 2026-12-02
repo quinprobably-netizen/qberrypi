@@ -23,11 +23,12 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use qberrypi::config;
-use qberrypi::slots::{SLOT_FILES, Slot};
+use loquat::config;
+use loquat::slots::{SLOT_FILES, Slot};
 
 use crate::card::{PRIVATE_DIR, absolute, make_private_dir, part_path, shell_word};
 use crate::deploy;
+use crate::private::LOCAL_CONFIG;
 use crate::sdimage::{self, CARD_IMAGE_BYTES};
 use crate::slot::{self, BOOT_FOLDER, Build};
 use crate::wifihint;
@@ -44,12 +45,12 @@ pub const FIRMWARE_FILES: [&str; 4] =
 const FIRMWARE_FILE_CAP: u64 = 16 * 1024 * 1024;
 
 /// The name of the image in `private/` when `--out` is not given.
-const IMAGE_FILE: &str = "qberrypi-card.img";
+const IMAGE_FILE: &str = "loquat-card.img";
 
 /// The flags of `cargo xtask image`; each field's comment is that flag's help.
 #[derive(clap::Args)]
 pub struct ImageArgs {
-    /// Where the image goes; it is replaced if it is there [default: private/qberrypi-card.img
+    /// Where the image goes; it is replaced if it is there [default: private/loquat-card.img
     /// in the repository]
     #[arg(long, value_name = "FILE")]
     pub out: Option<PathBuf>,
@@ -60,7 +61,7 @@ pub struct ImageArgs {
     /// The Pi's Wi-Fi channel, as the centre frequency in MHz of the 2.4 or 5 GHz band, for its first
     /// scan after a start to cover alone (`wifi.hint_mhz`); give it up to four times, at least one of
     /// them a 5 GHz channel (the Pi prefers 5 GHz, so a hint of 2.4 GHz alone is refused). It goes into
-    /// the slots' copy of qberrypi.toml only, which then must have no `hint_mhz` of its own
+    /// the slots' copy of loquat.toml only, which then must have no `hint_mhz` of its own
     #[arg(long = "wifi-hint", value_name = "MHZ")]
     pub wifi_hint: Vec<u32>,
 }
@@ -179,7 +180,7 @@ pub(crate) fn check_config(
     let parsed = config::parse(text).map_err(|error| {
         anyhow!(
             "{} is not a valid configuration: {error}; {nothing_done}",
-            slot::CONFIG_FILE
+            LOCAL_CONFIG
         )
     })?;
     if let Err(refusal) = deploy::refuse_development_switches(&parsed.debug, command) {
@@ -188,8 +189,8 @@ pub(crate) fn check_config(
     if parsed.api.is_none() {
         bail!(
             "{} has no [api] section, so the Pi could not be updated over the network: add it \
-             (qberrypi.example.toml shows how) and run `cargo xtask make-cert`; {nothing_done}",
-            slot::CONFIG_FILE
+             (loquat.example.toml shows how) and run `cargo xtask make-cert`; {nothing_done}",
+            LOCAL_CONFIG
         );
     }
     Ok(parsed)
@@ -267,10 +268,10 @@ fn write_private_file(root: &Path, target: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Makes the card image, as `cargo xtask image` does, and says what it made to `out`.
 ///
-/// In this order: the configuration (`root/qberrypi.toml`) is read and refused if it has a
+/// In this order: the configuration (`root/loquat.toml`) is read and refused if it has a
 /// development switch or no `[api]` section; with `--wifi-hint`, the copy that goes into the
 /// slots is made from it ([`wifihint::hinted_config`], which proves that the hint is all that
-/// differs) and the file is refused if it has a hint of its own; `qberrypi-tls.pem` is read; the boot firmware is
+/// differs) and the file is refused if it has a hint of its own; `loquat-tls.pem` is read; the boot firmware is
 /// read from `--firmware` or `vendor-cache/extracted/boot`; the build in `out/qberrypi/` is read
 /// and checked against its `SHA256SUMS`; where the image goes is checked. Only then is the image
 /// put together, in memory, and written (see `write_private_file`). Any failure before the
@@ -314,9 +315,9 @@ pub fn run(root: &Path, args: &ImageArgs, out: &mut dyn Write) -> Result<()> {
             out,
             "image: the slots' copy of {} has wifi.hint_mhz = [{}], so that the Pi's first scan \
              covers only that channel; {} here is unchanged and nothing else differs in the copy.",
-            slot::CONFIG_FILE,
+            LOCAL_CONFIG,
             list.join(", "),
-            slot::CONFIG_FILE
+            LOCAL_CONFIG
         )?;
     }
     writeln!(
@@ -343,7 +344,7 @@ mod tests {
     use super::*;
     use crate::sdimage::Image;
     use crate::slot::tests::{CONFIG, checkout};
-    use qberrypi::slots::{self, SLOT_FILES};
+    use loquat::slots::{self, SLOT_FILES};
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use tempfile::TempDir;
 
@@ -359,7 +360,7 @@ mod tests {
     /// certificate and a boot firmware folder of fake files in `vendor-cache/extracted/boot`.
     fn ready() -> (TempDir, String) {
         let (root, pem) = checkout();
-        fs::write(root.path().join(slot::CONFIG_FILE), api_config()).unwrap();
+        fs::write(root.path().join(LOCAL_CONFIG), api_config()).unwrap();
         let firmware = root.path().join(FIRMWARE_FOLDER);
         fs::create_dir_all(&firmware).unwrap();
         for name in FIRMWARE_FILES {
@@ -387,7 +388,7 @@ mod tests {
 
     /// The default image of a checkout.
     fn default_image(root: &TempDir) -> PathBuf {
-        root.path().join("private/qberrypi-card.img")
+        root.path().join("private/loquat-card.img")
     }
 
     #[test]
@@ -504,7 +505,7 @@ mod tests {
      {
         let (root, _) = ready();
         fs::write(
-            root.path().join(slot::CONFIG_FILE),
+            root.path().join(LOCAL_CONFIG),
             format!("{}\n[panel]\ntouch_xohms = 40\n", api_config()),
         )
         .unwrap();
@@ -571,7 +572,7 @@ mod tests {
             );
         }
         // The file on this computer is as it was.
-        let local = fs::read_to_string(root.path().join(slot::CONFIG_FILE)).unwrap();
+        let local = fs::read_to_string(root.path().join(LOCAL_CONFIG)).unwrap();
         assert_eq!(local, api_config());
         assert!(
             said.contains(
@@ -610,7 +611,7 @@ mod tests {
             ),
         ] {
             let (root, _) = ready();
-            fs::write(root.path().join(slot::CONFIG_FILE), text).unwrap();
+            fs::write(root.path().join(LOCAL_CONFIG), text).unwrap();
             let args = ImageArgs {
                 wifi_hint: hint,
                 ..default_args()
@@ -643,7 +644,7 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
             .collect();
-        assert_eq!(names, ["qberrypi-card.img"]);
+        assert_eq!(names, ["loquat-card.img"]);
         let sha = slot::sha256_hex(&fs::read(&path).unwrap());
         assert!(said.contains(&path.display().to_string()), "{said}");
         assert!(said.contains(&sha), "{said}");
@@ -694,7 +695,7 @@ mod tests {
         fs::write(&path, "an earlier image").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         // A leftover of a run that was cut off.
-        fs::write(folder.join("qberrypi-card.img.part"), "half").unwrap();
+        fs::write(folder.join("loquat-card.img.part"), "half").unwrap();
 
         image(root.path(), &default_args()).unwrap();
 
@@ -755,7 +756,7 @@ mod tests {
         ] {
             let (root, _) = ready();
             let text = api_config().replace(from, to);
-            fs::write(root.path().join(slot::CONFIG_FILE), text).unwrap();
+            fs::write(root.path().join(LOCAL_CONFIG), text).unwrap();
 
             let e = image(root.path(), &default_args()).unwrap_err();
 
@@ -770,7 +771,7 @@ mod tests {
     #[test]
     fn a_configuration_without_an_api_section_is_refused_and_nothing_is_written() {
         let (root, _) = ready();
-        fs::write(root.path().join(slot::CONFIG_FILE), CONFIG).unwrap();
+        fs::write(root.path().join(LOCAL_CONFIG), CONFIG).unwrap();
 
         let e = image(root.path(), &default_args()).unwrap_err();
 
@@ -786,11 +787,11 @@ mod tests {
     fn a_configuration_that_does_not_parse_is_refused_without_quoting_it() {
         let (root, _) = ready();
         let text = api_config().replace("country = \"US\"", "country = \"canary-value-79\"");
-        fs::write(root.path().join(slot::CONFIG_FILE), text).unwrap();
+        fs::write(root.path().join(LOCAL_CONFIG), text).unwrap();
 
         let e = image(root.path(), &default_args()).unwrap_err();
 
-        assert!(e.contains("qberrypi.toml") || e.contains("country"), "{e}");
+        assert!(e.contains("loquat.toml") || e.contains("country"), "{e}");
         assert!(!e.contains("canary-value-79"), "{e}");
         assert!(!root.path().join("private").exists());
     }
@@ -799,9 +800,9 @@ mod tests {
     fn missing_inputs_are_refused_with_the_command_that_makes_them() {
         for (missing, expect) in [
             ("out", "cargo xtask build"),
-            ("qberrypi-tls.pem", "cargo xtask make-cert"),
+            ("loquat-tls.pem", "cargo xtask make-cert"),
             ("vendor-cache", "cargo xtask fetch"),
-            ("qberrypi.toml", "qberrypi.toml"),
+            ("loquat.toml", "loquat.toml"),
         ] {
             let (root, _) = ready();
             let path = root.path().join(missing);

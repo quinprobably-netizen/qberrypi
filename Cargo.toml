@@ -1,12 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/qberrypi", "crates/qb-wpa2", "crates/qb-dns", "crates/qb-panel", "crates/qb-bench", "xtask"]
+members = ["crates/loquat", "crates/qb-wpa2", "crates/qb-dns", "crates/qb-panel", "crates/qb-bench", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/quinprobably-netizen/qberrypi"
+repository = "https://github.com/quinprobably-netizen/loquat"
 
 [profile.release]
 opt-level = "s"

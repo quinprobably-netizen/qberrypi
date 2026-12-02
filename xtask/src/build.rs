@@ -21,10 +21,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
-use qberrypi::lists::snapshot::{Header, SNAPSHOT_PATH};
-use qberrypi::modules::{DEFAULT_TABLE, MODULE_DIR, MODULE_LIST, ModuleTable};
-use qberrypi::slots::{self, DEFAULT_TOUCH_XOHMS, Slot};
-use qberrypi::update::BOOT_FILES_PATH;
+use loquat::lists::snapshot::{Header, SNAPSHOT_PATH};
+use loquat::modules::{DEFAULT_TABLE, MODULE_DIR, MODULE_LIST, ModuleTable};
+use loquat::slots::{self, DEFAULT_TOUCH_XOHMS, Slot};
+use loquat::update::BOOT_FILES_PATH;
 use sha2::{Digest, Sha256};
 
 use crate::cpio::{CpioWriter, Node};
@@ -564,10 +564,10 @@ fn cross_build_command(root: &Path, epoch: u64) -> Command {
     let mut command = Command::new(cargo);
     command
         .current_dir(root)
-        .args(["build", "-p", "qberrypi", "--release", "--target", TARGET])
+        .args(["build", "-p", "loquat", "--release", "--target", TARGET])
         .arg("--target-dir")
         .arg(root.join("target"))
-        .env("QBERRYPI_BUILD_EPOCH", epoch.to_string());
+        .env("LOQUAT_BUILD_EPOCH", epoch.to_string());
     command
 }
 
@@ -674,7 +674,7 @@ mod tests {
     use super::*;
     use crate::cpio::tests::system_cpio;
     use crate::deb::tests::files_under;
-    use qberrypi::modules::{DEFAULT_TABLE, ModuleTable};
+    use loquat::modules::{DEFAULT_TABLE, ModuleTable};
     use std::collections::BTreeSet;
     use std::ffi::OsStr;
     use std::os::unix::fs::symlink;
@@ -1072,7 +1072,7 @@ mod tests {
         let on_disk = tmp.path().join("boot-files");
         fs::write(&on_disk, packed).unwrap();
         assert_eq!(
-            qberrypi::update::read_boot_files(&on_disk).as_deref(),
+            loquat::update::read_boot_files(&on_disk).as_deref(),
             Some(digest)
         );
         // Not something to run.
@@ -1152,7 +1152,7 @@ mod tests {
                 }
             )
         );
-        assert_eq!(format!("/{path}"), qberrypi::lists::snapshot::SNAPSHOT_PATH);
+        assert_eq!(format!("/{path}"), loquat::lists::snapshot::SNAPSHOT_PATH);
     }
 
     #[test]
@@ -1230,7 +1230,7 @@ mod tests {
         let extracted = fixture_extracted();
         let entries = initramfs_entries(&extracted, b"ELF", b"SNAPSHOT");
 
-        let path = qberrypi::modules::MODULE_LIST.strip_prefix('/').unwrap();
+        let path = loquat::modules::MODULE_LIST.strip_prefix('/').unwrap();
 
         assert_eq!(file_data(&entries, path), DEFAULT_TABLE.as_bytes());
     }
@@ -1240,7 +1240,7 @@ mod tests {
         let extracted = fixture_extracted();
         let entries = initramfs_entries(&extracted, b"ELF", b"SNAPSHOT");
         let table = ModuleTable::parse(DEFAULT_TABLE).unwrap();
-        let dir = qberrypi::modules::MODULE_DIR.strip_prefix('/').unwrap();
+        let dir = loquat::modules::MODULE_DIR.strip_prefix('/').unwrap();
 
         let mut files = BTreeSet::new();
         for line in DEFAULT_TABLE.lines() {
@@ -1782,7 +1782,7 @@ mod tests {
 
     #[test]
     fn the_cross_build_gets_the_epoch_and_this_process_does_not() {
-        let before = env::var_os("QBERRYPI_BUILD_EPOCH");
+        let before = env::var_os("LOQUAT_BUILD_EPOCH");
 
         let command = cross_build_command(Path::new("/repo"), 1_700_000_000);
 
@@ -1792,7 +1792,7 @@ mod tests {
             [
                 "build",
                 "-p",
-                "qberrypi",
+                "loquat",
                 "--release",
                 "--target",
                 "aarch64-unknown-linux-musl",
@@ -1805,11 +1805,11 @@ mod tests {
         assert_eq!(
             envs,
             [(
-                OsStr::new("QBERRYPI_BUILD_EPOCH"),
+                OsStr::new("LOQUAT_BUILD_EPOCH"),
                 Some(OsStr::new("1700000000"))
             )]
         );
-        assert_eq!(env::var_os("QBERRYPI_BUILD_EPOCH"), before);
+        assert_eq!(env::var_os("LOQUAT_BUILD_EPOCH"), before);
         assert_eq!(
             cross_built_executable(Path::new("/repo")),
             Path::new("/repo/target/aarch64-unknown-linux-musl/release/qberrypi")

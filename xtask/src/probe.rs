@@ -14,10 +14,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use qberrypi::dns::DNS_PORT;
-use qberrypi::dns::client::{Answer, query, read_answer};
-use qberrypi::lists::snapshot::MARKER;
-use qberrypi::status;
+use loquat::dns::DNS_PORT;
+use loquat::dns::client::{Answer, query, read_answer};
+use loquat::lists::snapshot::MARKER;
+use loquat::status;
 use serde_json::Value;
 
 /// The record types A and AAAA.
@@ -660,7 +660,7 @@ pub fn get_stats(status: SocketAddr, wait: Duration) -> Result<Value> {
         .context("the status server's answer is not JSON")
 }
 
-/// The Pi's address: the one that was asked for, or `net.address` of `<root>/qberrypi.toml`.
+/// The Pi's address: the one that was asked for, or `net.address` of `<root>/loquat.toml`.
 fn server_address(server: Option<Ipv4Addr>, root: &Path) -> Result<Ipv4Addr> {
     if let Some(address) = server {
         return Ok(address);
@@ -668,17 +668,17 @@ fn server_address(server: Option<Ipv4Addr>, root: &Path) -> Result<Ipv4Addr> {
     configured_address(root, "--server <ipv4>")
 }
 
-/// `net.address` of `<root>/qberrypi.toml`; when the file cannot be read, the error says to give
+/// `net.address` of `<root>/loquat.toml`; when the file cannot be read, the error says to give
 /// the address with `flag` instead.
 pub(crate) fn configured_address(root: &Path, flag: &str) -> Result<Ipv4Addr> {
-    let path = root.join("qberrypi.toml");
+    let path = root.join(crate::private::LOCAL_CONFIG);
     let text = fs::read_to_string(&path).with_context(|| {
         format!(
             "cannot read {}; give the Pi's address with {flag}",
             path.display()
         )
     })?;
-    Ok(qberrypi::config::parse(&text)?.net.address.addr)
+    Ok(loquat::config::parse(&text)?.net.address.addr)
 }
 
 /// Prints why `what` failed, and turns the failure into "not seen".
@@ -954,7 +954,7 @@ mod tests {
     use std::thread;
     use std::time::Instant;
 
-    use qberrypi::dns::client::Answer;
+    use loquat::dns::client::Answer;
 
     const EXAMPLE_ADDR: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 10);
 
@@ -1458,7 +1458,7 @@ mod tests {
         let err = server_address(None, root.path()).unwrap_err();
         assert!(err.to_string().contains("--server"), "{err:#}");
         std::fs::write(
-            root.path().join("qberrypi.toml"),
+            root.path().join("loquat.toml"),
             "[wifi]\nssid = \"example-network\"\npassphrase = \"example-passphrase\"\ncountry = \"US\"\n\
              [net]\naddress = \"192.0.2.53/24\"\ngateway = \"192.0.2.1\"\n\
              [dns]\nupstreams = [\"9.9.9.9\"]\n",

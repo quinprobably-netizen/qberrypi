@@ -17,8 +17,8 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
+use loquat::lists::snapshot::{Header, MARKER};
 use qb_dns::parse::{RuleKind, parse_list};
-use qberrypi::lists::snapshot::{Header, MARKER};
 use sha2::{Digest, Sha256};
 
 use crate::fetch::Download;
@@ -40,8 +40,7 @@ const LIST_SUFFIX: &str = ".txt";
 const PARTIAL_SUFFIX: &str = ".txt.partial";
 
 /// The configuration the owner keeps, which is never committed, and the example beside it.
-const LOCAL_CONFIG: &str = "qberrypi.toml";
-const EXAMPLE_CONFIG: &str = "qberrypi.example.toml";
+use crate::private::{EXAMPLE_CONFIG, LOCAL_CONFIG};
 
 /// What stands for a list's address in a message that would otherwise show it.
 const ADDRESS_LEFT_OUT: &str = "[address]";
@@ -63,8 +62,8 @@ fn sha256_hex(data: &[u8]) -> String {
     hex
 }
 
-/// The URLs of the block lists: `dns.lists` of `qberrypi.toml` under `root` if that file is
-/// there, otherwise of `qberrypi.example.toml`.
+/// The URLs of the block lists: `dns.lists` of `loquat.toml` under `root` if that file is
+/// there, otherwise of `loquat.example.toml`.
 ///
 /// A file that does not parse is an error with the parser's message, which never quotes it.
 pub fn configured_lists(root: &Path) -> Result<Vec<String>> {
@@ -81,7 +80,7 @@ pub fn configured_lists(root: &Path) -> Result<Vec<String>> {
                 .with_context(|| format!("cannot read {LOCAL_CONFIG} under {}", root.display()));
         }
     };
-    let config = qberrypi::config::parse(&text)
+    let config = loquat::config::parse(&text)
         .map_err(|e| anyhow!("cannot take the lists from {name}: {e}"))?;
     Ok(config.dns.lists)
 }
@@ -401,7 +400,7 @@ pub fn run(root: &Path, now_unix_secs: u64) -> Result<()> {
 mod tests {
     use super::*;
     use crate::deb::tests::files_under;
-    use qberrypi::lists::snapshot::{Header, MARKER, MAX_SNAPSHOT_BYTES, unpack};
+    use loquat::lists::snapshot::{Header, MARKER, MAX_SNAPSHOT_BYTES, unpack};
     use tempfile::TempDir;
 
     const A: &str = "https://lists.example.net/a.txt";
@@ -901,10 +900,10 @@ mod tests {
 
     #[test]
     fn the_lists_are_the_local_configurations_or_else_the_examples() {
-        const EXAMPLE: &str = include_str!("../../qberrypi.example.toml");
-        let example = qberrypi::config::parse(EXAMPLE).unwrap().dns.lists;
+        const EXAMPLE: &str = include_str!("../../loquat.example.toml");
+        let example = loquat::config::parse(EXAMPLE).unwrap().dns.lists;
         let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("qberrypi.example.toml"), EXAMPLE).unwrap();
+        fs::write(root.path().join("loquat.example.toml"), EXAMPLE).unwrap();
 
         // Only the example: its three URLs, and none of its threat lists.
         assert_eq!(configured_lists(root.path()).unwrap(), example);
@@ -912,7 +911,7 @@ mod tests {
 
         // A local configuration beside it wins.
         fs::write(
-            root.path().join("qberrypi.toml"),
+            root.path().join("loquat.toml"),
             config_with(&format!("\"{A}\"")),
         )
         .unwrap();
@@ -920,12 +919,12 @@ mod tests {
 
         // One that does not parse is an error, and the error does not quote the file.
         fs::write(
-            root.path().join("qberrypi.toml"),
+            root.path().join("loquat.toml"),
             "passphrase = example-secret-passphrase\n[[[\n",
         )
         .unwrap();
         let error = format!("{:#}", configured_lists(root.path()).unwrap_err());
         assert!(!error.contains("example-secret"), "{error}");
-        assert!(error.contains("qberrypi.toml"), "{error}");
+        assert!(error.contains("loquat.toml"), "{error}");
     }
 }

@@ -2,7 +2,7 @@
 //! certificate, and a small HTTP/1.1 over it.
 //!
 //! The Pi's certificate is the self-signed one that `cargo xtask make-cert` made, kept in
-//! `qberrypi-tls.pem` and put on the card as `tls.pem`. A name or a date cannot vouch for it, so
+//! `loquat-tls.pem` and put on the card as `tls.pem`. A name or a date cannot vouch for it, so
 //! the client trusts it the way qnet does: the certificate the server presents must be the first
 //! one of that file, byte for byte, and no other is taken, whoever signed it. Only after the
 //! handshake has proved it is the Pi, by that certificate and by a signature of its key over the
@@ -114,14 +114,14 @@ impl ServerCertVerifier for Pin {
 }
 
 /// A client on the `ring` provider that trusts the first certificate of `pem` (the content of
-/// `qberrypi-tls.pem`) and nothing else.
+/// `loquat-tls.pem`) and nothing else.
 ///
 /// An error if `pem` holds no certificate or is not PEM; it quotes nothing from the file.
 pub fn client_config(pem: &[u8]) -> Result<Arc<ClientConfig>> {
     let cert = CertificateDer::pem_slice_iter(pem)
         .next()
-        .ok_or_else(|| anyhow!("qberrypi-tls.pem holds no certificate to pin"))?
-        .map_err(|_| anyhow!("qberrypi-tls.pem is not valid PEM"))?;
+        .ok_or_else(|| anyhow!("loquat-tls.pem holds no certificate to pin"))?
+        .map_err(|_| anyhow!("loquat-tls.pem is not valid PEM"))?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let pin = Pin {
         cert,
@@ -239,7 +239,7 @@ impl Link {
             conn.complete_io(&mut sock).map_err(|error| {
                 if error.to_string().contains(NOT_PINNED) {
                     anyhow!(
-                        "the Pi presented a certificate that is not the one in qberrypi-tls.pem, \
+                        "the Pi presented a certificate that is not the one in loquat-tls.pem, \
                          so nothing was sent to it; was the card made with another certificate?"
                     )
                 } else {
@@ -594,7 +594,7 @@ mod tests {
 
     use std::net::{Ipv4Addr, TcpListener};
 
-    use qberrypi::api::http::Reply;
+    use loquat::api::http::Reply;
 
     use crate::cert;
     use crate::standin::{PASSWORD, SID, TlsPi, drain, error_reply, json_reply};
@@ -662,7 +662,7 @@ mod tests {
         .expect("a server that is not the pinned one is refused");
 
         let said = format!("{error:#}");
-        assert!(said.contains("not the one in qberrypi-tls.pem"), "{said}");
+        assert!(said.contains("not the one in loquat-tls.pem"), "{said}");
         assert!(said.contains("nothing was sent"), "{said}");
         assert!(!said.contains("secret-never-sent"), "{said}");
         // The handshake never finished, so no request reached the server.

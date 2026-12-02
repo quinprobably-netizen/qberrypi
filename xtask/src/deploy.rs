@@ -28,8 +28,8 @@
 //! Like init, it writes `config.txt` in place and then cuts it to length, so
 //! the file is never empty on the way.
 //!
-//! When `qberrypi.toml` has an `[api]` section, `deploy` also reads the API's key and
-//! certificate from `qberrypi-tls.pem` (made once by `cargo xtask make-cert`), refuses a file that
+//! When `loquat.toml` has an `[api]` section, `deploy` also reads the API's key and
+//! certificate from `loquat-tls.pem` (made once by `cargo xtask make-cert`), refuses a file that
 //! qberrypi could not serve, prints the certificate's pin, and stages the file as `tls.pem`, with
 //! a line of its own in the staged checksums, so that the script copies it like any other file
 //! and reads it back. It is staged in the private folder beside the checksums, which is removed
@@ -70,25 +70,26 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Error, Result, anyhow, bail};
+use loquat::api::tls;
+use loquat::bootpart::{self, BOOT_DEV, TLS_FILE_CAP};
+use loquat::config;
+use loquat::status;
 use qb_wpa2::pmk::Pmk;
-use qberrypi::api::tls;
-use qberrypi::bootpart::{self, BOOT_DEV, TLS_FILE_CAP};
-use qberrypi::config;
-use qberrypi::status;
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
 use crate::build::{read_build_epoch, sha256sums};
 use crate::cert::CERT_FILE;
+use crate::private::LOCAL_CONFIG;
 use crate::probe::get_stats;
 
 /// The environment variable that names the Pi when `--host` is not given.
-pub const HOST_VARIABLE: &str = "QBERRYPI_HOST";
+pub const HOST_VARIABLE: &str = "LOQUAT_HOST";
 
-/// The configuration file, in the checkout and in the folder on the card.
+/// The configuration file in the folder on the card; the checkout holds it as [`LOCAL_CONFIG`].
 const CONFIG_FILE: &str = "qberrypi.toml";
 /// The API's key and certificate as the card holds them; `cargo xtask make-cert` makes them in the
-/// checkout as `qberrypi-tls.pem`.
+/// checkout as `loquat-tls.pem`.
 const TLS_FILE: &str = bootpart::TLS_FILE;
 /// Where `cargo xtask build` leaves the boot folder.
 const BUILD_FOLDER: &str = "out/qberrypi";
@@ -167,7 +168,7 @@ const SELECTED_MARKER: &str = "qberrypi-deploy: qberrypi is selected; restarting
 const RECOVERY: &str = "If qberrypi started with debug.one_shot on, it has already put Raspberry Pi \
     OS's config.txt back: switch the Pi off and on, and wait.";
 
-/// Checks the local `qberrypi.toml` before anything is sent: it must parse, and it must be a
+/// Checks the local `loquat.toml` before anything is sent: it must parse, and it must be a
 /// one-shot configuration unless `permanent` says otherwise.
 ///
 /// A configuration that is to stay must have no development switch on: not `debug.one_shot`
@@ -185,7 +186,7 @@ pub fn check_local(toml_text: &str, permanent: bool) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "{CONFIG_FILE} has debug.one_shot off: qberrypi would stay on the Pi and never return to \
+        "{LOCAL_CONFIG} has debug.one_shot off: qberrypi would stay on the Pi and never return to \
          Raspberry Pi OS by itself. Turn debug.one_shot on, or pass --permanent if that is wanted"
     ))
 }
@@ -223,7 +224,7 @@ pub(crate) fn refuse_development_switches(
         Err("debug.calibrate_touch is for one boot of calibration: turn it off".to_owned())
     } else if debug.fault != config::Fault::None {
         Err(format!(
-            "{CONFIG_FILE} has debug.fault set: a permanent qberrypi with a provoked failure \
+            "{LOCAL_CONFIG} has debug.fault set: a permanent qberrypi with a provoked failure \
              would restart for ever. Set debug.fault to \"none\""
         ))
     } else if debug.trial_confirm_secs != 0 {
@@ -263,7 +264,7 @@ fn pi_address(toml_text: &str) -> Result<Ipv4Addr, String> {
     }
 }
 
-/// Whether the local `qberrypi.toml` has an `[api]` section, and so whether the Pi serves the API
+/// Whether the local `loquat.toml` has an `[api]` section, and so whether the Pi serves the API
 /// and needs a certificate.
 ///
 /// The error names the key at fault and never quotes the file.
@@ -276,13 +277,13 @@ fn has_api(toml_text: &str) -> Result<bool, String> {
 
 /// The API's key and certificate as they are staged, and the pin that qnet is to be given.
 struct Certificate {
-    /// The bytes of `qberrypi-tls.pem`, which hold the key.
+    /// The bytes of `loquat-tls.pem`, which hold the key.
     pem: Zeroizing<Vec<u8>>,
     /// The SHA-256 of the certificate, as `AB:CD:...`.
     pin: String,
 }
 
-/// Reads `qberrypi-tls.pem` from the top of the checkout and checks that qberrypi could serve it:
+/// Reads `loquat-tls.pem` from the top of the checkout and checks that qberrypi could serve it:
 /// that it is no larger than the Pi reads, and that `server_config` takes it.
 ///
 /// No error holds a byte of the file.
@@ -291,7 +292,7 @@ fn read_certificate(root: &Path) -> Result<Certificate> {
     let file = match fs::File::open(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            bail!("{CONFIG_FILE} has [api] but there is no {CERT_FILE}: run cargo xtask make-cert")
+            bail!("{LOCAL_CONFIG} has [api] but there is no {CERT_FILE}: run cargo xtask make-cert")
         }
         Err(error) => return Err(error).with_context(|| format!("cannot read {}", path.display())),
     };
@@ -796,7 +797,7 @@ selects_qberrypi() {
 
 # Succeeds only when init would restore the configuration of Raspberry Pi OS
 # from this file; otherwise fails and leaves the reason in $reason. The rules
-# are those of restore_pios_config in crates/qberrypi/src/bootpart.rs.
+# are those of restore_pios_config in crates/loquat/src/bootpart.rs.
 restorable() {
     reason='is missing'
     [ -f "$1" ] || return 1
@@ -1290,10 +1291,10 @@ fn deploy_with(
         fs::canonicalize(root).with_context(|| format!("cannot resolve {}", root.display()))?;
 
     // The text of this file holds the Wi-Fi passphrase: it goes into no message.
-    let toml_path = root.join(CONFIG_FILE);
+    let toml_path = root.join(LOCAL_CONFIG);
     let toml = fs::read_to_string(&toml_path).with_context(|| {
         format!(
-            "cannot read {} (qberrypi.example.toml is the template)",
+            "cannot read {} (loquat.example.toml is the template)",
             toml_path.display()
         )
     })?;
@@ -1588,7 +1589,7 @@ pub fn collect(host: &str, root: &Path) -> Result<PathBuf> {
 ///
 /// Returns the text of the log as well as where it was saved. It is where a
 /// deploy whose Pi did not come back is picked up, so it is a log nobody has
-/// checked: with a `qberrypi.toml` in the checkout that parses, the log is
+/// checked: with a `loquat.toml` in the checkout that parses, the log is
 /// shown only if it holds none of the Wi-Fi secrets. Without one there is
 /// nothing to check it against, and it is shown as it is.
 fn collect_with(
@@ -1599,7 +1600,7 @@ fn collect_with(
     out: &mut dyn Write,
 ) -> Result<(PathBuf, String)> {
     let (path, text) = save_log(host, root, runner, clock, out)?;
-    if let Some(secrets) = fs::read_to_string(root.join(CONFIG_FILE))
+    if let Some(secrets) = fs::read_to_string(root.join(LOCAL_CONFIG))
         .ok()
         .and_then(|toml| secrets_of(&toml).ok())
     {
@@ -1674,7 +1675,7 @@ mod tests {
 
     use crate::build::sha256sums;
 
-    const EXAMPLE: &str = include_str!("../../qberrypi.example.toml");
+    const EXAMPLE: &str = include_str!("../../loquat.example.toml");
 
     // ---------------------------------------------------------------- local checks
 
@@ -1897,7 +1898,7 @@ mod tests {
         assert_eq!(resolve_host(None, some("env")).unwrap(), "env");
         let error = resolve_host(None, None).unwrap_err().to_string();
         assert!(
-            error.contains("--host") && error.contains("QBERRYPI_HOST"),
+            error.contains("--host") && error.contains("LOQUAT_HOST"),
             "{error}"
         );
         // An empty variable is as good as none; there is no default host.
@@ -2040,7 +2041,7 @@ mod tests {
     fn the_upload_is_one_scp_of_named_files_into_the_stage() {
         let files = [
             PathBuf::from("/work/out/qberrypi/kernel8.img"),
-            PathBuf::from("/work/qberrypi.toml"),
+            PathBuf::from("/work/loquat.toml"),
         ];
         let invocation = upload("user@pi", &files, "/tmp/qberrypi-stage.Ab12Cd");
         assert_eq!(invocation.program, "scp");
@@ -2053,7 +2054,7 @@ mod tests {
                 "ConnectTimeout=10",
                 "--",
                 "/work/out/qberrypi/kernel8.img",
-                "/work/qberrypi.toml",
+                "/work/loquat.toml",
                 "user@pi:/tmp/qberrypi-stage.Ab12Cd/",
             ]
         );
@@ -2209,11 +2210,11 @@ mod tests {
     ];
 
     /// Replaces `sync` for the length of a test and records what `config.txt` held when it ran.
-    const FAKE_SYNC: &str = "sync() { printf 'sync: %s\\n' \"$(cat \"$QBERRYPI_TEST_BOOT/config.txt\" 2>/dev/null)\" >>\"$QBERRYPI_TEST_TRACE\"; }\n";
+    const FAKE_SYNC: &str = "sync() { printf 'sync: %s\\n' \"$(cat \"$LOQUAT_TEST_BOOT/config.txt\" 2>/dev/null)\" >>\"$LOQUAT_TEST_TRACE\"; }\n";
     /// Replaces `rm`, so a script that is wrong about what to remove removes nothing.
-    const FAKE_RM: &str = "rm() { printf 'rm %s\\n' \"$*\" >>\"$QBERRYPI_TEST_TRACE\"; }\n";
+    const FAKE_RM: &str = "rm() { printf 'rm %s\\n' \"$*\" >>\"$LOQUAT_TEST_TRACE\"; }\n";
     /// Stands in for the restart and records what `config.txt` held when it was asked for.
-    const FAKE_RESTART: &str = "printf 'restart: %s\\n' \"$(cat \"$QBERRYPI_TEST_BOOT/config.txt\")\" >>\"$QBERRYPI_TEST_TRACE\"";
+    const FAKE_RESTART: &str = "printf 'restart: %s\\n' \"$(cat \"$LOQUAT_TEST_BOOT/config.txt\")\" >>\"$LOQUAT_TEST_TRACE\"";
 
     /// Stands in for `pgrep` on a Pi where no package manager runs: it finds nothing. Every run
     /// has it before its own stand-ins, so no test depends on what runs on the machine it is on.
@@ -2426,8 +2427,8 @@ mod tests {
             }
             let mut child = command
                 .arg("-s")
-                .env("QBERRYPI_TEST_BOOT", &self.boot)
-                .env("QBERRYPI_TEST_TRACE", self.trace_path())
+                .env("LOQUAT_TEST_BOOT", &self.boot)
+                .env("LOQUAT_TEST_TRACE", self.trace_path())
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -2666,9 +2667,9 @@ mod tests {
     fn a_selected_qberrypi_is_deselected_before_its_folder_is_touched() {
         // This stand-in for sync also records which kernel the folder held at the time.
         let sync = "sync() { printf 'sync: %s / %s\\n' \
-            \"$(cat \"$QBERRYPI_TEST_BOOT/config.txt\")\" \
-            \"$(cat \"$QBERRYPI_TEST_BOOT/qberrypi/kernel8.img\")\" \
-            >>\"$QBERRYPI_TEST_TRACE\"; }\n";
+            \"$(cat \"$LOQUAT_TEST_BOOT/config.txt\")\" \
+            \"$(cat \"$LOQUAT_TEST_BOOT/qberrypi/kernel8.img\")\" \
+            >>\"$LOQUAT_TEST_TRACE\"; }\n";
         for shell in shells() {
             let card = selected_card();
             let ran = card.run_text(shell, &card.script().render(), sync);
@@ -3062,7 +3063,7 @@ mod tests {
     /// and fails for any other.
     fn findmnt_says(answer: &str) -> String {
         format!(
-            "findmnt() {{ [ \"$*\" = \"-no SOURCE,FSTYPE $QBERRYPI_TEST_BOOT\" ] || return 64; \
+            "findmnt() {{ [ \"$*\" = \"-no SOURCE,FSTYPE $LOQUAT_TEST_BOOT\" ] || return 64; \
              printf '%s\\n' {}; }}\n",
             sh_quote(answer)
         )
@@ -3365,10 +3366,10 @@ mod tests {
     fn the_card_is_synced_after_selecting_and_before_the_restart() {
         // This stand-in for sync also records how far the saving of the backup has come.
         let sync = "sync() { printf 'sync: %s new=%s saved=%s\\n' \
-            \"$(cat \"$QBERRYPI_TEST_BOOT/config.txt\")\" \
-            \"$(test -e \"$QBERRYPI_TEST_BOOT/config.pios.txt.new\" && echo yes || echo no)\" \
-            \"$(test -e \"$QBERRYPI_TEST_BOOT/config.pios.txt\" && echo yes || echo no)\" \
-            >>\"$QBERRYPI_TEST_TRACE\"; }\n";
+            \"$(cat \"$LOQUAT_TEST_BOOT/config.txt\")\" \
+            \"$(test -e \"$LOQUAT_TEST_BOOT/config.pios.txt.new\" && echo yes || echo no)\" \
+            \"$(test -e \"$LOQUAT_TEST_BOOT/config.pios.txt\" && echo yes || echo no)\" \
+            >>\"$LOQUAT_TEST_TRACE\"; }\n";
         for shell in shells() {
             let card = Card::fresh();
             let ran = card.run_text(shell, &card.script().render(), sync);
@@ -3397,14 +3398,14 @@ mod tests {
     const DD_FAILS: &str = "dd() { return 1; }\n";
     /// Makes every write of `config.txt` fail after it has ruined the file.
     const DD_RUINS: &str =
-        "dd() { printf 'GARBAGE' >\"$QBERRYPI_TEST_BOOT/config.txt\"; return 1; }\n";
+        "dd() { printf 'GARBAGE' >\"$LOQUAT_TEST_BOOT/config.txt\"; return 1; }\n";
     /// The same, but only for the write that selects qberrypi; other writes work.
     const DD_RUINS_THE_SELECT: &str = "dd() { case \"$*\" in \
-        *qberrypi/config.txt*) printf 'GARBAGE' >\"$QBERRYPI_TEST_BOOT/config.txt\"; return 1 ;; \
+        *qberrypi/config.txt*) printf 'GARBAGE' >\"$LOQUAT_TEST_BOOT/config.txt\"; return 1 ;; \
         *) command dd \"$@\" ;; esac; }\n";
     /// Makes every write of `config.txt` report success after writing something else.
     const DD_LIES: &str =
-        "dd() { printf 'GARBAGE-GARBAGE-GARBAGE-GARBAGE' >\"$QBERRYPI_TEST_BOOT/config.txt\"; }\n";
+        "dd() { printf 'GARBAGE-GARBAGE-GARBAGE-GARBAGE' >\"$LOQUAT_TEST_BOOT/config.txt\"; }\n";
     /// Lets the write through but not the cutting of the old tail.
     const TRUNCATE_FAILS: &str = "truncate() { return 1; }\n";
 
@@ -3604,8 +3605,8 @@ mod tests {
             // The script's own definitions, with one call of the write in place of main.
             let script = card.script().render();
             let definitions = script.strip_suffix("main\n").unwrap();
-            let call = "active=\"$QBERRYPI_TEST_BOOT/config.txt\"\n\
-                        write_config \"$QBERRYPI_TEST_BOOT/source\"\n";
+            let call = "active=\"$LOQUAT_TEST_BOOT/config.txt\"\n\
+                        write_config \"$LOQUAT_TEST_BOOT/source\"\n";
             let ran = card.run_text(shell, &format!("{definitions}{call}"), FAKE_SYNC);
             assert_eq!(ran.status, Some(0), "{shell}: {}", ran.stderr);
             assert_eq!(card.read_boot("config.txt"), b"arm_64bit=1\n");
@@ -3976,7 +3977,7 @@ mod tests {
         assert!(script.contains("Raspberry Pi 3 Model B Plus"));
         assert!(script.contains("\nmodel_file='/proc/device-tree/model'\n"));
         // The device is the one init mounts, by init's own constant.
-        assert_eq!(qberrypi::bootpart::BOOT_DEV, "/dev/mmcblk0p1");
+        assert_eq!(loquat::bootpart::BOOT_DEV, "/dev/mmcblk0p1");
         assert!(script.contains("\nboot_device='/dev/mmcblk0p1'\n"));
         assert!(script.contains(r#"findmnt -no SOURCE,FSTYPE "$boot""#));
         assert!(script.contains(r#"[ "$mounted" = "$boot_device vfat" ]"#));
@@ -4567,7 +4568,7 @@ mod tests {
             .replace("example-passphrase", CANARY)
     }
 
-    /// A checkout with a build in `out/qberrypi` and a one-shot `qberrypi.toml`.
+    /// A checkout with a build in `out/qberrypi` and a one-shot `loquat.toml`.
     fn checkout() -> TempDir {
         let tmp = tempfile::tempdir().unwrap();
         let build = tmp.path().join("out/qberrypi");
@@ -4581,7 +4582,7 @@ mod tests {
             format!("{BUILD_EPOCH}\n"),
         )
         .unwrap();
-        fs::write(tmp.path().join("qberrypi.toml"), one_shot_toml()).unwrap();
+        fs::write(tmp.path().join("loquat.toml"), one_shot_toml()).unwrap();
         tmp
     }
 
@@ -4652,7 +4653,7 @@ mod tests {
             .map(|(name, _)| root.join("out/qberrypi").join(name))
             .collect();
         files.push(sums_path.clone());
-        files.push(root.join("qberrypi.toml"));
+        files.push(root.join("loquat.toml"));
         assert_eq!(scp, &upload("pi", &files, STAGE));
         assert_eq!(scp_input, &None);
 
@@ -4727,12 +4728,12 @@ mod tests {
             .collect()
     }
 
-    /// The checkout with an `[api]` section in its configuration and `qberrypi-tls.pem` made.
+    /// The checkout with an `[api]` section in its configuration and `loquat-tls.pem` made.
     fn api_checkout() -> (TempDir, String) {
         let checkout = checkout();
-        fs::write(checkout.path().join("qberrypi.toml"), api_toml()).unwrap();
+        fs::write(checkout.path().join("loquat.toml"), api_toml()).unwrap();
         let pem = made_certificate();
-        fs::write(checkout.path().join("qberrypi-tls.pem"), &pem).unwrap();
+        fs::write(checkout.path().join("loquat-tls.pem"), &pem).unwrap();
         (checkout, pem)
     }
 
@@ -4745,7 +4746,7 @@ mod tests {
         outcome.result.as_ref().unwrap();
 
         // The upload lists a file named tls.pem, beside the staged checksums in the private
-        // scratch folder, whose bytes are those of qberrypi-tls.pem and that only this user reads.
+        // scratch folder, whose bytes are those of loquat-tls.pem and that only this user reads.
         let (tls_path, tls_bytes, file_mode, folder_mode) = pi.uploaded_tls.clone().unwrap();
         let (sums_path, sums_text, _) = pi.uploaded_sums.clone().unwrap();
         assert_eq!(tls_bytes, pem.as_bytes());
@@ -4757,7 +4758,7 @@ mod tests {
             .iter()
             .map(|(name, _)| root.join("out/qberrypi").join(name))
             .collect();
-        files.extend([sums_path, root.join("qberrypi.toml"), tls_path.clone()]);
+        files.extend([sums_path, root.join("loquat.toml"), tls_path.clone()]);
         let scp = pi
             .calls
             .iter()
@@ -4776,7 +4777,7 @@ mod tests {
 
         // The pin is said before anything is installed.
         let pin =
-            qberrypi::api::tls::pin_text(&qberrypi::api::tls::leaf_sha256(pem.as_bytes()).unwrap());
+            loquat::api::tls::pin_text(&loquat::api::tls::leaf_sha256(pem.as_bytes()).unwrap());
         assert_eq!(pin.len(), 95);
         let pin_line = format!("deploy: pi: the API's certificate pin (SHA-256): {pin}\n");
         let at = outcome.said.find(&pin_line).unwrap_or_else(|| {
@@ -4797,10 +4798,10 @@ mod tests {
         // Nor in out/, and the checkout's own file is as it was.
         for entry in fs::read_dir(root.join("out/qberrypi")).unwrap() {
             let name = entry.unwrap().file_name();
-            assert!(name != "tls.pem" && name != "qberrypi-tls.pem", "{name:?}");
+            assert!(name != "tls.pem" && name != "loquat-tls.pem", "{name:?}");
         }
         assert_eq!(
-            fs::read_to_string(root.join("qberrypi-tls.pem")).unwrap(),
+            fs::read_to_string(root.join("loquat-tls.pem")).unwrap(),
             pem
         );
     }
@@ -4809,7 +4810,7 @@ mod tests {
     fn a_configuration_without_an_api_stages_no_certificate_and_prints_no_pin() {
         // Even with a certificate file in the checkout.
         let checkout = checkout();
-        fs::write(checkout.path().join("qberrypi-tls.pem"), made_certificate()).unwrap();
+        fs::write(checkout.path().join("loquat-tls.pem"), made_certificate()).unwrap();
         let mut pi = FakePi::new();
         let outcome = run_deploy("pi", false, checkout.path(), &mut pi);
         outcome.result.as_ref().unwrap();
@@ -4830,12 +4831,12 @@ mod tests {
     #[test]
     fn an_api_without_a_certificate_file_stops_before_anything_runs_on_the_pi() {
         let checkout = checkout();
-        fs::write(checkout.path().join("qberrypi.toml"), api_toml()).unwrap();
+        fs::write(checkout.path().join("loquat.toml"), api_toml()).unwrap();
         let mut pi = FakePi::new();
         let outcome = run_deploy("pi", false, checkout.path(), &mut pi);
         assert_eq!(
             outcome.error(),
-            "qberrypi.toml has [api] but there is no qberrypi-tls.pem: run cargo xtask make-cert"
+            "loquat.toml has [api] but there is no loquat-tls.pem: run cargo xtask make-cert"
         );
         assert!(pi.calls.is_empty());
         assert!(
@@ -4867,12 +4868,12 @@ mod tests {
             ("too big", too_big, "larger than 16384 bytes"),
         ] {
             let checkout = checkout();
-            fs::write(checkout.path().join("qberrypi.toml"), api_toml()).unwrap();
-            fs::write(checkout.path().join("qberrypi-tls.pem"), &file).unwrap();
+            fs::write(checkout.path().join("loquat.toml"), api_toml()).unwrap();
+            fs::write(checkout.path().join("loquat-tls.pem"), &file).unwrap();
             let mut pi = FakePi::new();
             let outcome = run_deploy("pi", false, checkout.path(), &mut pi);
             let error = outcome.error();
-            assert!(error.contains("qberrypi-tls.pem"), "{case}: {error}");
+            assert!(error.contains("loquat-tls.pem"), "{case}: {error}");
             assert!(error.contains(reason), "{case}: {error}");
             assert!(pi.calls.is_empty(), "{case}");
             assert!(pi.uploaded_tls.is_none(), "{case}");
@@ -5003,7 +5004,7 @@ mod tests {
                 false,
                 |root| {
                     let text = one_shot_toml().replace("one_shot = true", "one_shot = false");
-                    fs::write(root.join("qberrypi.toml"), text).unwrap();
+                    fs::write(root.join("loquat.toml"), text).unwrap();
                 },
                 "--permanent",
             ),
@@ -5018,15 +5019,15 @@ mod tests {
                 "a configuration that does not parse",
                 "pi",
                 true,
-                |root| fs::write(root.join("qberrypi.toml"), format!("{CANARY} = [")).unwrap(),
+                |root| fs::write(root.join("loquat.toml"), format!("{CANARY} = [")).unwrap(),
                 "qberrypi.toml",
             ),
             (
                 "no configuration",
                 "pi",
                 false,
-                |root| fs::remove_file(root.join("qberrypi.toml")).unwrap(),
-                "qberrypi.toml",
+                |root| fs::remove_file(root.join("loquat.toml")).unwrap(),
+                "loquat.toml",
             ),
             (
                 "no build",
@@ -5170,11 +5171,11 @@ mod tests {
         assert!(!pi.ran("true") && !pi.ran("cat"));
     }
 
-    /// A checkout whose `qberrypi.toml` is one that may be deployed for good.
+    /// A checkout whose `loquat.toml` is one that may be deployed for good.
     fn permanent_checkout() -> TempDir {
         let checkout = checkout();
         let text = one_shot_toml().replace("one_shot = true", "one_shot = false");
-        fs::write(checkout.path().join("qberrypi.toml"), text).unwrap();
+        fs::write(checkout.path().join("loquat.toml"), text).unwrap();
         checkout
     }
 
@@ -5274,10 +5275,10 @@ mod tests {
     #[test]
     fn a_permanent_deploy_names_the_pi_that_answers_not_the_host_alias() {
         let checkout = permanent_checkout();
-        let text = fs::read_to_string(checkout.path().join("qberrypi.toml"))
+        let text = fs::read_to_string(checkout.path().join("loquat.toml"))
             .unwrap()
             .replace("192.0.2.53", "192.0.2.77");
-        fs::write(checkout.path().join("qberrypi.toml"), text).unwrap();
+        fs::write(checkout.path().join("loquat.toml"), text).unwrap();
         let mut pi = FakePi::new();
         let outcome = run_deploy("pi", true, checkout.path(), &mut pi);
         outcome.result.as_ref().unwrap();
@@ -5332,7 +5333,7 @@ mod tests {
         assert!(noted < outcome.said.find("making a stage directory").unwrap());
 
         let text = one_shot_toml().replace("return_after_secs = 0", "return_after_secs = 90");
-        fs::write(checkout.path().join("qberrypi.toml"), text).unwrap();
+        fs::write(checkout.path().join("loquat.toml"), text).unwrap();
         fs::remove_dir_all(checkout.path().join("out/logs")).unwrap();
         let mut pi = FakePi::new();
         let outcome = run_deploy("pi", false, checkout.path(), &mut pi);
@@ -5344,7 +5345,7 @@ mod tests {
     fn the_deploy_says_how_long_it_waits_for_the_return_of_a_configured_run() {
         let checkout = checkout();
         let text = one_shot_toml().replace("return_after_secs = 0", "return_after_secs = 400");
-        fs::write(checkout.path().join("qberrypi.toml"), text).unwrap();
+        fs::write(checkout.path().join("loquat.toml"), text).unwrap();
         let mut pi = FakePi::new();
         let outcome = run_deploy("pi", false, checkout.path(), &mut pi);
         outcome.result.as_ref().unwrap();
@@ -5432,7 +5433,7 @@ mod tests {
     fn the_pi_pinged_is_the_one_at_net_address() {
         let checkout = checkout();
         let text = one_shot_toml().replace("192.0.2.53/24", "192.0.2.77/24");
-        fs::write(checkout.path().join("qberrypi.toml"), text).unwrap();
+        fs::write(checkout.path().join("loquat.toml"), text).unwrap();
         let mut pi = FakePi::new();
         pi.pings = VecDeque::from([true, true]);
         let outcome = run_deploy("pi", false, checkout.path(), &mut pi);
@@ -5780,7 +5781,7 @@ mod tests {
         let leaking = format!("{LOG}wifi: joined with {CANARY}\n");
         for text in [None, Some(format!("{CANARY} = [")), Some(String::new())] {
             let checkout = checkout();
-            let toml = checkout.path().join("qberrypi.toml");
+            let toml = checkout.path().join("loquat.toml");
             match &text {
                 None => fs::remove_file(&toml).unwrap(),
                 Some(text) => fs::write(&toml, text).unwrap(),
@@ -5831,7 +5832,7 @@ mod tests {
     #[test]
     fn the_checkout_keeps_what_deploy_writes_out_of_git() {
         let ignored = include_str!("../../.gitignore");
-        for line in ["/out/", "/vendor-cache/", "qberrypi.toml"] {
+        for line in ["/out/", "/vendor-cache/", "loquat.toml"] {
             assert!(ignored.lines().any(|l| l == line), "{line} is not ignored");
         }
     }

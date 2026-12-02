@@ -1,8 +1,8 @@
 # Checks every push to main and every pull request against it: formatting, clippy with warnings
 # as errors, and the test suite, on the host. Tests that need root, mac80211_hwsim, QEMU or the
-# board are #[ignore]d and do not run here; nothing reads a qberrypi.toml, and the only network
+# board are #[ignore]d and do not run here; nothing reads a loquat.toml, and the only network
 # used is crates.io and the toolchain download. The tests that change links, addresses and routes
-# run, each in an unprivileged user and network namespace of its own (crates/qberrypi/src/testns.rs),
+# run, each in an unprivileged user and network namespace of its own (crates/loquat/src/testns.rs),
 # which the runner's Ubuntu refuses until AppArmor's restriction is lifted.
 #
 # A second job builds the PID 1 binary for the Pi (aarch64-unknown-linux-musl, release), which is
@@ -67,11 +67,11 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           unshare --user --map-root-user --net -- true
 
-      # QBERRYPI_REQUIRE_NAMESPACES: a namespace test fails here instead of skipping itself, as it
+      # LOQUAT_REQUIRE_NAMESPACES: a namespace test fails here instead of skipping itself, as it
       # does on a machine that refuses the namespace, so that a runner without them cannot pass.
       - name: cargo test
         env:
-          QBERRYPI_REQUIRE_NAMESPACES: "1"
+          LOQUAT_REQUIRE_NAMESPACES: "1"
         run: cargo test --workspace --locked
 
   pi-binary:
@@ -92,4 +92,4 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: cargo build --release (aarch64-unknown-linux-musl)
-        run: cargo build --locked --release -p qberrypi --target aarch64-unknown-linux-musl
+        run: cargo build --locked --release -p loquat --target aarch64-unknown-linux-musl

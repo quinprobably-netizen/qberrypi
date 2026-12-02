@@ -1,5 +1,5 @@
 //! `cargo xtask hash-password`: turns the password for the Pi-hole API's login into the
-//! `password_hash` line that `qberrypi.toml` holds under `[api]`. `cargo xtask hash-pin` does the same for
+//! `password_hash` line that `loquat.toml` holds under `[api]`. `cargo xtask hash-pin` does the same for
 //! the front panel's PIN: four digits, 10,000 rounds, the `pin_hash` line under `[panel]`.
 //!
 //! The password (or PIN) is read from standard input, never from a terminal and never from an argument,
@@ -14,8 +14,8 @@ use std::fs::File;
 use std::io::{self, IsTerminal, Read, Write};
 
 use anyhow::{Context, Result, bail, ensure};
-use qberrypi::api::http::MAX_BODY;
-use qberrypi::api::password::{PIN_ROUNDS, PasswordHash};
+use loquat::api::http::MAX_BODY;
+use loquat::api::password::{PIN_ROUNDS, PasswordHash};
 use zeroize::Zeroizing;
 
 /// The most bytes of password that standard input may hold, before the line ending.
@@ -82,7 +82,7 @@ pub fn run() -> Result<()> {
     let password = read_password_from_stdin()?;
     let line = hash_line(&password, random_salt()?)?;
     println!("{line}");
-    eprintln!("put this line under [api] in qberrypi.toml");
+    eprintln!("put this line under [api] in loquat.toml");
     Ok(())
 }
 
@@ -94,7 +94,7 @@ pub fn run_pin() -> Result<()> {
     let line = pin_line(&pin, random_salt()?)?;
     println!("{line}");
     eprintln!(
-        "put this line under [panel] in qberrypi.toml; it is the PIN for this card until you change it"
+        "put this line under [panel] in loquat.toml; it is the PIN for this card until you change it"
     );
     Ok(())
 }
@@ -172,10 +172,10 @@ mod tests {
 
     use std::io::Cursor;
 
-    use qberrypi::api::http::MAX_BODY;
-    use qberrypi::api::password::PasswordHash;
+    use loquat::api::http::MAX_BODY;
+    use loquat::api::password::PasswordHash;
 
-    const EXAMPLE: &str = include_str!("../../qberrypi.example.toml");
+    const EXAMPLE: &str = include_str!("../../loquat.example.toml");
 
     #[test]
     fn the_line_is_the_hash_of_the_password_in_the_form_the_config_reads() {
@@ -199,14 +199,14 @@ mod tests {
         assert!(hash.verify(b"1234") && !hash.verify(b"1235") && !hash.verify(b"4321"));
         // The panel's lock reads the config's line as it reads the one hash-pin prints: the pad's digits
         // 1, 2, 3 and 4 are right.
-        let lock = qberrypi::panel::lock::Lock::new(
-            qberrypi::panel::lock::parse_pin_hash(text),
+        let lock = loquat::panel::lock::Lock::new(
+            loquat::panel::lock::parse_pin_hash(text),
             std::sync::Arc::new(|| 0),
         );
         let right = lock.verify(Zeroizing::new([1, 2, 3, 4]));
-        assert_eq!(right, qberrypi::panel::lock::Check::Right);
+        assert_eq!(right, loquat::panel::lock::Check::Right);
         let wrong = lock.verify(Zeroizing::new([1, 2, 3, 5]));
-        assert_eq!(wrong, qberrypi::panel::lock::Check::Wrong);
+        assert_eq!(wrong, loquat::panel::lock::Check::Wrong);
         // A PIN may start with a zero, and the same PIN gets another line with another salt.
         assert!(pin_line(b"0000", [0; 16]).is_ok() && pin_line(b"0509", [1; 16]).is_ok());
         assert_ne!(line, pin_line(b"1234", [1; 16]).unwrap());

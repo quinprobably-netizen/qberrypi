@@ -16,8 +16,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use qberrypi::dns::DNS_PORT;
-use qberrypi::dns::client::{Answer, query, read_answer};
+use loquat::dns::DNS_PORT;
+use loquat::dns::client::{Answer, query, read_answer};
 
 use crate::probe::{configured_address, next_id};
 
@@ -228,7 +228,7 @@ fn ask_until_done(server: SocketAddr, enter: Instant, give_up: Duration) -> io::
     }
 }
 
-/// The Pi: `server` if given, else `net.address` of `<root>/qberrypi.toml`.
+/// The Pi: `server` if given, else `net.address` of `<root>/loquat.toml`.
 fn server_address(server: Option<Ipv4Addr>, root: &Path) -> Result<Ipv4Addr> {
     match server {
         Some(address) => Ok(address),
@@ -237,7 +237,7 @@ fn server_address(server: Option<Ipv4Addr>, root: &Path) -> Result<Ipv4Addr> {
 }
 
 /// `cargo xtask boot-time`: waits for Enter, then measures the Pi at `server` (or at
-/// `net.address` of `<root>/qberrypi.toml`) and prints the report.
+/// `net.address` of `<root>/loquat.toml`) and prints the report.
 pub fn run(server: Option<Ipv4Addr>, root: &Path) -> Result<()> {
     let address = server_address(server, root)?;
     println!("boot-time: asking {address}; press Enter at the moment you plug the Pi's power in");
@@ -492,11 +492,11 @@ mod tests {
 
         let error = format!("{:#}", server_address(None, root.path()).unwrap_err());
         assert!(
-            error.contains("qberrypi.toml") && error.contains("--server"),
+            error.contains("loquat.toml") && error.contains("--server"),
             "{error}"
         );
 
-        let file = root.path().join("qberrypi.toml");
+        let file = root.path().join("loquat.toml");
         fs::write(
             &file,
             "[wifi]\nssid = \"example-network\"\npassphrase = \"example-passphrase\"\ncountry = \"US\"\n\

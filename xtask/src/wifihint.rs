@@ -1,10 +1,10 @@
-//! The Wi-Fi channel hint (`wifi.hint_mhz`) in the copy of `qberrypi.toml` that goes to the Pi.
+//! The Wi-Fi channel hint (`wifi.hint_mhz`) in the copy of `loquat.toml` that goes to the Pi.
 //!
 //! `cargo xtask update` adds the frequency the Pi is on to the copy it uploads, and `cargo xtask
 //! image` adds the one `--wifi-hint` gives to the copy in each slot, so that the Pi's first scan
 //! after a start covers only that channel. The owner's own file is never written. The edit is of
 //! the text, since `xtask` has no TOML writer and a rewrite would lose the owner's comments; the
-//! result is proved with `qberrypi::config::parse`: it must parse, must have the hint, and must be
+//! result is proved with `loquat::config::parse`: it must parse, must have the hint, and must be
 //! the original in everything else.
 //!
 //! The hint is for the 5 GHz channel. The Pi prefers 5 GHz to 2.4 GHz, so a hinted scan whose best
@@ -16,19 +16,19 @@
 //! Nothing here quotes the file: an error names the file and what is wrong, never what it says.
 
 use anyhow::{Result, anyhow, ensure};
-use qberrypi::config::{self, Config, WifiKey};
-use qberrypi::wifi::choose::{Band, band};
+use loquat::config::{self, Config, WifiKey};
+use loquat::wifi::choose::{Band, band};
 
 use crate::slot::CONFIG_FILE;
 use crate::update::table_name;
 
 /// Whether `mhz` is on the 5 GHz band, as the Pi takes it when it ranks the access points of a scan
-/// (`qberrypi::wifi::choose::band`): the band that it prefers to any other.
+/// (`loquat::wifi::choose::band`): the band that it prefers to any other.
 pub fn is_5ghz(mhz: u32) -> bool {
     band(mhz) == Band::Ghz5
 }
 
-/// Whether the `[wifi]` table of `text`, the text of `qberrypi.toml`, assigns `hint_mhz` (to a list
+/// Whether the `[wifi]` table of `text`, the text of `loquat.toml`, assigns `hint_mhz` (to a list
 /// that may be empty). A file whose `[wifi]` is not written as a table with a header is not seen.
 pub fn has_hint(text: &str) -> bool {
     let mut in_wifi = false;
@@ -85,7 +85,7 @@ pub fn same_configuration(before: &Config, after: &Config) -> bool {
     same_secrets && format!("{before:?}") == format!("{after:?}")
 }
 
-/// The text of `qberrypi.toml` for the Pi: `text` with `hint_mhz` set to `hint` under `[wifi]`, and
+/// The text of `loquat.toml` for the Pi: `text` with `hint_mhz` set to `hint` under `[wifi]`, and
 /// proved to differ from `text` in that and nothing else.
 ///
 /// `text` must not have a hint already (see [`has_hint`]), and `hint` must list a 5 GHz channel: the

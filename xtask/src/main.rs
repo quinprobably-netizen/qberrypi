@@ -1,4 +1,4 @@
-//! Development tasks for qberrypi. Run as `cargo xtask <command>`.
+//! Development tasks for loquat. Run as `cargo xtask <command>`.
 
 use std::env;
 use std::net::Ipv4Addr;
@@ -25,6 +25,7 @@ mod panel;
 mod pinned;
 mod pins;
 mod pios;
+mod private;
 mod probe;
 mod qemu;
 mod sdimage;
@@ -35,7 +36,7 @@ mod update;
 mod wifihint;
 
 #[derive(Parser)]
-#[command(name = "xtask", about = "Development tasks for qberrypi")]
+#[command(name = "xtask", about = "Development tasks for loquat")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -47,7 +48,7 @@ enum Command {
     Fetch,
     /// Download the block lists the configuration names, for `build` to pack into the image
     FetchLists,
-    /// Cross-compile qberrypi and write the boot folder to out/qberrypi/
+    /// Cross-compile loquat (the qberrypi binary) and write the boot folder to out/qberrypi/
     Build,
     /// Boot the built image under QEMU and check it behaves
     QemuTest {
@@ -57,20 +58,20 @@ enum Command {
     },
     /// Copy the build to a Pi running Raspberry Pi OS and boot it once
     Deploy {
-        /// SSH alias of the Pi; without it, the environment variable QBERRYPI_HOST is used
+        /// SSH alias of the Pi; without it, the environment variable LOQUAT_HOST is used
         #[arg(long)]
         host: Option<String>,
-        /// Make qberrypi the system that starts: refuses development switches, waits until the build answers
+        /// Make loquat the system that starts: refuses development switches, waits until the build answers
         #[arg(long)]
         permanent: bool,
     },
-    /// Fetch the log qberrypi left on the Pi's boot partition
+    /// Fetch the log loquat left on the Pi's boot partition
     Collect {
-        /// SSH alias of the Pi; without it, the environment variable QBERRYPI_HOST is used
+        /// SSH alias of the Pi; without it, the environment variable LOQUAT_HOST is used
         #[arg(long)]
         host: Option<String>,
     },
-    /// Make the card in this computer's reader start Raspberry Pi OS again (the way back from a permanent qberrypi)
+    /// Make the card in this computer's reader start Raspberry Pi OS again (the way back from a permanent loquat)
     ReturnToPios {
         /// Where the card's boot partition is mounted
         #[arg(long, value_name = "DIR")]
@@ -85,13 +86,13 @@ enum Command {
     /// 512 GiB that nothing uses, and does nothing without --yes
     Flash(card::FlashArgs),
     /// Make a complete card image on this computer: the boot firmware and both slots, holding this
-    /// build and your qberrypi.toml, slot a selected; flash it with `flash`. Refuses a
+    /// build and your loquat.toml, slot a selected; flash it with `flash`. Refuses a
     /// configuration with a development switch on or no [api] section; the image holds the Wi-Fi
     /// passphrase and the API's key, so it goes to the git-ignored private/ folder
     Image(image::ImageArgs),
     /// Send this build to the Pi's other slot over the network, let it try the build, and say
     /// whether the Pi kept it or rolled back. The API password is read from standard input (never
-    /// from a terminal); the Pi's certificate must be the one in qberrypi-tls.pem. Refuses what the
+    /// from a terminal); the Pi's certificate must be the one in loquat-tls.pem. Refuses what the
     /// Pi would refuse, and a configuration with a development switch on
     Update(update::UpdateArgs),
     /// Draw the front panel into a PNG, and with --push onto the Pi's 3.5-inch screen
@@ -102,7 +103,7 @@ enum Command {
         /// Which checks to run
         #[arg(long, value_enum)]
         stage: probe::Stage,
-        /// The Pi's IPv4 address; without it, `net.address` of qberrypi.toml
+        /// The Pi's IPv4 address; without it, `net.address` of loquat.toml
         #[arg(long)]
         server: Option<Ipv4Addr>,
         /// How long to wait for the Pi to answer its first query, in seconds
@@ -114,7 +115,7 @@ enum Command {
     },
     /// Measure power-on to the Pi's first DNS answer, from this computer
     BootTime {
-        /// The Pi's IPv4 address; without it, `net.address` of qberrypi.toml
+        /// The Pi's IPv4 address; without it, `net.address` of loquat.toml
         #[arg(long)]
         server: Option<Ipv4Addr>,
     },
@@ -124,7 +125,7 @@ enum Command {
     /// Print the `pin_hash` line for the front panel's PIN, from four digits piped in on standard
     /// input (for example `read -rs PIN; printf %s "$PIN" | cargo xtask hash-pin`)
     HashPin,
-    /// Make qberrypi's own TLS certificate for the Pi-hole API, once, as qberrypi-tls.pem
+    /// Make loquat's own TLS certificate for the Pi-hole API, once, as loquat-tls.pem
     MakeCert {
         /// Replace a certificate that is there; qnet must then be pinned again
         #[arg(long)]
@@ -138,7 +139,7 @@ enum Command {
     /// and forwarded), for comparison with the stock Pi-hole baseline
     Latency {
         /// The Pi's IPv4 address, or an SSH alias or host name; without it, `net.address` of
-        /// qberrypi.toml
+        /// loquat.toml
         #[arg(long)]
         host: Option<String>,
         /// How many samples each row takes
@@ -156,7 +157,7 @@ enum Command {
         #[arg(long)]
         json: Option<PathBuf>,
         /// Measure nothing: print the p50 and p95 of each row of the second JSON file against
-        /// the first, with a verdict (stock first, then qberrypi). Fails, after printing, if any
+        /// the first, with a verdict (stock first, then loquat). Fails, after printing, if any
         /// figure is slower; if either file lacks a figure the other has (an incomplete
         /// baseline); if the interval or the sample count differs; or if a file was written
         /// before lost answers were counted (re-run that pass, or add --received-only)
@@ -180,7 +181,7 @@ enum Command {
     },
 }
 
-/// The Pi a command is for: the `--host` it was given, or else `QBERRYPI_HOST`.
+/// The Pi a command is for: the `--host` it was given, or else `LOQUAT_HOST`.
 fn host(flag: Option<String>) -> Result<String> {
     deploy::resolve_host(flag, env::var(deploy::HOST_VARIABLE).ok())
 }
@@ -201,7 +202,11 @@ fn unix_time() -> Result<u64> {
 }
 
 fn main() -> Result<()> {
-    match Cli::parse().command {
+    let command = Cli::parse().command;
+    for line in private::move_old_names(workspace_root())? {
+        eprintln!("xtask: {line}");
+    }
+    match command {
         Command::Fetch => fetch::run(workspace_root()),
         Command::FetchLists => lists::run(workspace_root(), unix_time()?),
         Command::Build => build::run(workspace_root(), unix_time()?).map(drop),
@@ -290,7 +295,7 @@ mod tests {
         };
         assert!(replace);
         assert!(parse(&["make-cert", "--replace=yes"]).is_err());
-        assert!(parse(&["make-cert", "qberrypi-tls.pem"]).is_err());
+        assert!(parse(&["make-cert", "loquat-tls.pem"]).is_err());
     }
 
     #[test]

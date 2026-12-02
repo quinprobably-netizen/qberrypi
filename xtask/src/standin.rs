@@ -18,10 +18,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use qberrypi::api::http::{
-    Head, Reply, Request, read_request_body, read_request_head, write_reply,
-};
-use qberrypi::api::tls::server_config;
+use loquat::api::http::{Head, Reply, Request, read_request_body, read_request_head, write_reply};
+use loquat::api::tls::server_config;
 use rustls::{ServerConnection, StreamOwned};
 use serde_json::Value;
 

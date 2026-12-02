@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use hickory_proto::op::{Message, MessageType, Query};
-use qberrypi::dns::DNS_PORT;
-use qberrypi::dns::client::{Answer, query, read_answer};
+use loquat::dns::DNS_PORT;
+use loquat::dns::client::{Answer, query, read_answer};
 use serde_json::{Value, json};
 
 use crate::probe::{configured_address, next_id, time_left};
@@ -643,7 +643,7 @@ fn resolve_host_with(
     }
 }
 
-/// The Pi: `host` if given, else `net.address` of `<root>/qberrypi.toml`.
+/// The Pi: `host` if given, else `net.address` of `<root>/loquat.toml`.
 fn target_address(
     host: Option<&str>,
     ssh_hostname: impl Fn(&str) -> Option<String>,
@@ -1264,7 +1264,7 @@ mod tests {
     use std::time::Instant;
 
     use hickory_proto::op::Message;
-    use qberrypi::dns::client::query;
+    use loquat::dns::client::query;
 
     const FAKE_ADDR: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 9);
 
@@ -2094,7 +2094,7 @@ PING 127.0.0.1 (127.0.0.1) 56(84) bytes of data.
         let err = target_address(None, |_| None, root.path()).unwrap_err();
         assert!(err.to_string().contains("--host"), "{err:#}");
         std::fs::write(
-            root.path().join("qberrypi.toml"),
+            root.path().join("loquat.toml"),
             "[wifi]\nssid = \"example-network\"\npassphrase = \"example-passphrase\"\ncountry = \"US\"\n\
              [net]\naddress = \"127.0.0.5/8\"\ngateway = \"127.0.0.1\"\n\
              [dns]\nupstreams = [\"127.0.0.1\"]\n",

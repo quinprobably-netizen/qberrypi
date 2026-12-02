@@ -3,16 +3,16 @@
 //!
 //! The Pi runs one slot of its card and the new build goes to the other. The command reads
 //! `/api/v1/stats` (port 80, no login) for the running build, slot and boot-files digest, refuses
-//! locally what the receiver would refuse, logs in over TLS pinned to `qberrypi-tls.pem`
+//! locally what the receiver would refuse, logs in over TLS pinned to `loquat-tls.pem`
 //! ([`crate::pinned`]), uploads the slot's eleven files as one request, and then follows the stats
 //! until the new build reports that it confirmed itself, or the old one reports the rollback.
-//! The Pi's side is `qberrypi::update` (the design: milestone 8, "The update receiver" and "Trial
+//! The Pi's side is `loquat::update` (the design: milestone 8, "The update receiver" and "Trial
 //! boot").
 //!
 //! # Where the command stops before anything is sent
 //!
 //! In this order, each with a sentence that ends "nothing was uploaded": the standard input is a
-//! terminal (the password is piped in, as for `hash-password`); `qberrypi.toml` does not parse,
+//! terminal (the password is piped in, as for `hash-password`); `loquat.toml` does not parse,
 //! has a development switch on or has no `[api]` section; the build or the certificate is
 //! missing; the Pi's statistics cannot be read; the Pi runs the old layout and has no slots; an
 //! update or a trial is already under way on it; the new build is not newer than the running one
@@ -24,19 +24,19 @@
 //! # The rollback drill
 //!
 //! `--rollback-drill panic|stall` uploads this build with `debug.fault` set to `"trial_panic"` or
-//! `"trial_stall"` in the uploaded copy of `qberrypi.toml` only: [`drill_config`] makes the copy and
-//! proves with `qberrypi::config::parse` that it parses and differs from the original in that
+//! `"trial_stall"` in the uploaded copy of `loquat.toml` only: [`drill_config`] makes the copy and
+//! proves with `loquat::config::parse` that it parses and differs from the original in that
 //! one key. Both faults act only on a trial boot, so the build that comes back on the other slot
 //! is the old one. `--force` is implied (the drill uploads the build the Pi may already run),
 //! and the drill succeeds when the Pi rolls back; a trial that confirms is the failure.
 //!
 //! # The channel hint
 //!
-//! When the local `qberrypi.toml` has no `wifi.hint_mhz` and the Pi's statistics give the channel
-//! it is joined on (`wifi.freq_mhz`), the copy of `qberrypi.toml` that is uploaded gets
+//! When the local `loquat.toml` has no `wifi.hint_mhz` and the Pi's statistics give the channel
+//! it is joined on (`wifi.freq_mhz`), the copy of `loquat.toml` that is uploaded gets
 //! `hint_mhz = [..]` under `[wifi]`, so that the new build's first scan covers only that channel.
 //! [`with_running_channel`] makes the copy and, through [`crate::wifihint`], proves with
-//! `qberrypi::config::parse` that it differs from the original in that one key; the command says so.
+//! `loquat::config::parse` that it differs from the original in that one key; the command says so.
 //! The file on this computer is not written. A Pi that does not say its channel, or a file that has
 //! a hint (even an empty one), leaves the copy as it was, and a hint that cannot be added is said and
 //! does not stop the update. Only a 5 GHz channel is added: the Pi prefers 5 GHz and does not take a
@@ -48,7 +48,7 @@
 //! Plain sentences, one for each stage: what is uploaded and how much, that the Pi is
 //! restarting, that it is on trial, and how it ended: `build N is confirmed on slot X` or `the Pi
 //! rolled back to build N on slot X: <why the Pi says>`. Never the password, the session id, the
-//! Pi's address or a value of `qberrypi.toml`.
+//! Pi's address or a value of `loquat.toml`.
 //!
 //! After a rollback the command exits with an error, unless it was a drill. A trial that never
 //! started under the firmware's `tryboot` ends with one more sentence: `--software-trial` is the
@@ -62,11 +62,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Args, ValueEnum};
-use qberrypi::config::{self, Fault};
-use qberrypi::slots::{Mode, Slot};
-use qberrypi::update::receive::{BODY_ORDER, Manifest};
+use loquat::config::{self, Fault};
+use loquat::slots::{Mode, Slot};
+use loquat::update::receive::{BODY_ORDER, Manifest};
 use serde_json::Value;
 
+use crate::private::LOCAL_CONFIG;
 use crate::slot::{BOOT_FOLDER, Build, CONFIG_FILE};
 use crate::{build, hashpw, image, pinned, probe, slot, wifihint};
 
@@ -80,7 +81,7 @@ const PI_CHECKS: &str = "docs/bring-up/m8-only-os.md";
 /// The arguments of `cargo xtask update`.
 #[derive(Args, Debug, PartialEq, Eq)]
 pub struct UpdateArgs {
-    /// The Pi's IPv4 address; without it, `net.address` of qberrypi.toml
+    /// The Pi's IPv4 address; without it, `net.address` of loquat.toml
     #[arg(long, value_name = "IPV4")]
     pub server: Option<Ipv4Addr>,
     /// Send a build whose boot files (kernel, device tree, overlays, command line, config.txt)
@@ -96,7 +97,7 @@ pub struct UpdateArgs {
     #[arg(long)]
     pub software_trial: bool,
     /// Send this build with a provoked failure on its trial boot (set in the uploaded copy of
-    /// qberrypi.toml only; implies --force) and succeed only if the Pi rolls back
+    /// loquat.toml only; implies --force) and succeed only if the Pi rolls back
     #[arg(long, value_enum, value_name = "FAULT")]
     pub rollback_drill: Option<Drill>,
 }
@@ -119,7 +120,7 @@ impl Drill {
         }
     }
 
-    /// The fault that `qberrypi::config` reads that value as.
+    /// The fault that `loquat::config` reads that value as.
     fn fault(self) -> Fault {
         match self {
             Drill::Panic => Fault::TrialPanic,
@@ -142,8 +143,8 @@ impl Endpoints {
     fn of(address: Ipv4Addr) -> Self {
         let ip = IpAddr::V4(address);
         Self {
-            https: SocketAddr::new(ip, qberrypi::api::PORT),
-            status: SocketAddr::new(ip, qberrypi::status::PORT),
+            https: SocketAddr::new(ip, loquat::api::PORT),
+            status: SocketAddr::new(ip, loquat::status::PORT),
         }
     }
 }
@@ -396,7 +397,7 @@ fn never_started(detail: &str) -> bool {
     detail.contains("never started")
 }
 
-/// `text`, the text of `qberrypi.toml`, with `fault = "<word>"` as `debug.fault`: the key's line
+/// `text`, the text of `loquat.toml`, with `fault = "<word>"` as `debug.fault`: the key's line
 /// in the `[debug]` table is replaced (its comment goes with it), or added below the table's
 /// header, or the table is added at the end. Nothing else is touched.
 ///
@@ -459,39 +460,39 @@ fn is_fault_key(line: &str) -> bool {
         .is_some_and(|rest| rest.trim_start().starts_with('='))
 }
 
-/// The text of `qberrypi.toml` for a rollback drill: `text` with `debug.fault` set to the drill's
+/// The text of `loquat.toml` for a rollback drill: `text` with `debug.fault` set to the drill's
 /// fault, and proved to differ from `text` in that and nothing else.
 ///
-/// The proof reads both with `qberrypi::config::parse`: the copy must parse, must have the
+/// The proof reads both with `loquat::config::parse`: the copy must parse, must have the
 /// drill's fault, and must be, with the original's fault put back, the same configuration as the
 /// original (compared as `Debug` prints it, which hides the secrets, so the Wi-Fi key and the
 /// API's password hash are compared on their own). An error says which of these failed and quotes
 /// nothing of the file.
 fn drill_config(text: &str, drill: Drill) -> Result<String> {
     let before = config::parse(text)
-        .map_err(|error| anyhow!("{CONFIG_FILE} is not a valid configuration: {error}"))?;
+        .map_err(|error| anyhow!("{LOCAL_CONFIG} is not a valid configuration: {error}"))?;
     let edited = with_fault(text, drill.word());
     let mut after = config::parse(&edited).map_err(|error| {
         anyhow!(
-            "the copy of {CONFIG_FILE} for the drill does not parse ({error}); debug.fault could \
+            "the copy of {LOCAL_CONFIG} for the drill does not parse ({error}); debug.fault could \
              not be set in it, so nothing was uploaded"
         )
     })?;
     ensure!(
         after.debug.fault == drill.fault(),
-        "the copy of {CONFIG_FILE} for the drill does not have debug.fault = \"{}\"; {NOTHING_UPLOADED}",
+        "the copy of {LOCAL_CONFIG} for the drill does not have debug.fault = \"{}\"; {NOTHING_UPLOADED}",
         drill.word()
     );
     after.debug.fault = before.debug.fault;
     ensure!(
         wifihint::same_configuration(&before, &after),
-        "the copy of {CONFIG_FILE} for the drill differs from the original in more than \
+        "the copy of {LOCAL_CONFIG} for the drill differs from the original in more than \
          debug.fault; {NOTHING_UPLOADED}"
     );
     Ok(edited)
 }
 
-/// The text of `qberrypi.toml` to upload, and the sentence to say about its channel hint, if there is
+/// The text of `loquat.toml` to upload, and the sentence to say about its channel hint, if there is
 /// one to say.
 ///
 /// A file that has no `wifi.hint_mhz` of its own gains one, the channel `running` that the Pi reports
@@ -514,7 +515,7 @@ fn with_running_channel(text: &str, running: Option<u32>) -> (String, Option<Str
         return (
             text.to_owned(),
             Some(format!(
-                "no wifi.hint_mhz is added to the copy of {CONFIG_FILE} that is uploaded: the Pi is on \
+                "no wifi.hint_mhz is added to the copy of {LOCAL_CONFIG} that is uploaded: the Pi is on \
                  {mhz} MHz, which is not on the 5 GHz band, and a hint is for the 5 GHz channel (the Pi \
                  prefers 5 GHz, so a hinted scan whose best access point is on another band is not taken \
                  and the scan covers every channel after all)"
@@ -525,15 +526,15 @@ fn with_running_channel(text: &str, running: Option<u32>) -> (String, Option<Str
         Ok(edited) => (
             edited,
             Some(format!(
-                "the copy of {CONFIG_FILE} that is uploaded gains wifi.hint_mhz = [{mhz}], the channel \
-                 the Pi is on, so that its first scan after a start is short; {CONFIG_FILE} here is \
+                "the copy of {LOCAL_CONFIG} that is uploaded gains wifi.hint_mhz = [{mhz}], the channel \
+                 the Pi is on, so that its first scan after a start is short; {LOCAL_CONFIG} here is \
                  unchanged and nothing else differs in the copy"
             )),
         ),
         Err(why) => (
             text.to_owned(),
             Some(format!(
-                "no wifi.hint_mhz is added to the copy of {CONFIG_FILE} that is uploaded: {why}"
+                "no wifi.hint_mhz is added to the copy of {LOCAL_CONFIG} that is uploaded: {why}"
             )),
         ),
     }
@@ -851,7 +852,7 @@ fn update(
         say(
             out,
             format!(
-                "rollback drill: the copy of {CONFIG_FILE} that is uploaded has debug.fault = \
+                "rollback drill: the copy of {LOCAL_CONFIG} that is uploaded has debug.fault = \
                  \"{}\", which acts only on a trial boot; the trial is expected to fail and the Pi \
                  to come back on slot {running}",
                 drill.word()
@@ -951,9 +952,9 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use qberrypi::slots::{self, DEFAULT_TOUCH_XOHMS, Marker};
-    use qberrypi::update::receive::Receiver;
-    use qberrypi::update::{BootCard, CardAccess, Restart, UpdateCtl};
+    use loquat::slots::{self, DEFAULT_TOUCH_XOHMS, Marker};
+    use loquat::update::receive::Receiver;
+    use loquat::update::{BootCard, CardAccess, Restart, UpdateCtl};
     use serde_json::json;
     use tempfile::TempDir;
 
@@ -984,7 +985,7 @@ mod tests {
     /// configuration and a made certificate.
     fn ready() -> (TempDir, String) {
         let (root, pem) = checkout();
-        fs::write(root.path().join(CONFIG_FILE), api_config()).unwrap();
+        fs::write(root.path().join(LOCAL_CONFIG), api_config()).unwrap();
         fs::write(root.path().join("out/build-epoch"), format!("{NEW}\n")).unwrap();
         (root, pem)
     }
@@ -1071,7 +1072,7 @@ mod tests {
                 pem,
                 Box::new(move |head, stream| {
                     let received = receiver.receive(head, stream);
-                    let reply = qberrypi::api::http::Reply {
+                    let reply = loquat::api::http::Reply {
                         status: received.reply().status,
                         body: received.reply().body.clone(),
                     };
@@ -1670,12 +1671,12 @@ mod tests {
         let (root, pem) = ready();
         let digest = digest(root.path());
         fs::write(
-            root.path().join(CONFIG_FILE),
+            root.path().join(LOCAL_CONFIG),
             format!("{}\n[panel]\ntouch_xohms = 40\n", api_config()),
         )
         .unwrap();
         let build = Build::read(&root.path().join(BOOT_FOLDER)).unwrap();
-        let config = fs::read(root.path().join(CONFIG_FILE)).unwrap();
+        let config = fs::read(root.path().join(LOCAL_CONFIG)).unwrap();
         let files = build.slot_files(Slot::B, &config, b"pem").unwrap();
         let seen = Seen::from_stats(&stats(RUNNING, "a", &digest, 1, idle())).unwrap();
         let candidate = Candidate {
@@ -1779,7 +1780,7 @@ mod tests {
         assert_eq!(marker.mode, Mode::Software);
         assert_eq!(
             pi.ctl.restart_receiver().borrow().clone(),
-            Some(Restart::Plain(qberrypi::update::Cause::Update))
+            Some(Restart::Plain(loquat::update::Cause::Update))
         );
         assert!(
             said.contains("started by the software trial")
@@ -1816,10 +1817,10 @@ mod tests {
             let sent = config::parse(&uploaded).unwrap();
             assert_eq!(sent.debug.fault, drill.fault(), "{word}");
             // The file on this computer is as it was.
-            let local = fs::read_to_string(root.path().join(CONFIG_FILE)).unwrap();
+            let local = fs::read_to_string(root.path().join(LOCAL_CONFIG)).unwrap();
             assert_eq!(local, api_config());
             assert_eq!(config::parse(&local).unwrap().debug.fault, Fault::None);
-            assert!(said.contains(&format!("rollback drill: the copy of qberrypi.toml that is uploaded has debug.fault = \"{word}\"")), "{said}");
+            assert!(said.contains(&format!("rollback drill: the copy of loquat.toml that is uploaded has debug.fault = \"{word}\"")), "{said}");
             assert!(said.contains("the rollback drill worked"), "{said}");
             assert!(said.contains("the Pi rolled back to build"), "{said}");
             assert!(!said.contains(PASSPHRASE), "{said}");
@@ -1859,7 +1860,7 @@ mod tests {
         );
         // The file on this computer is as it was.
         assert_eq!(
-            fs::read_to_string(root.path().join(CONFIG_FILE)).unwrap(),
+            fs::read_to_string(root.path().join(LOCAL_CONFIG)).unwrap(),
             api_config()
         );
         assert!(
@@ -1882,7 +1883,7 @@ mod tests {
         ] {
             let (root, pem) = ready();
             let text = line.map_or_else(api_config, api_config_with_hint);
-            fs::write(root.path().join(CONFIG_FILE), &text).unwrap();
+            fs::write(root.path().join(LOCAL_CONFIG), &text).unwrap();
             let digest = digest(root.path());
             let script = on_channel(script_confirm(&digest), mhz);
             let pi = Pi::new(&pem, RUNNING, Some(digest), script);
@@ -1908,9 +1909,7 @@ mod tests {
         result.unwrap();
         assert_eq!(pi.card_file("qberrypi-b/qberrypi.toml"), api_config());
         assert!(
-            said.contains(
-                "no wifi.hint_mhz is added to the copy of qberrypi.toml that is uploaded"
-            ),
+            said.contains("no wifi.hint_mhz is added to the copy of loquat.toml that is uploaded"),
             "{said}"
         );
         assert!(said.contains("wifi.hint_mhz"), "{said}");
@@ -1936,7 +1935,7 @@ mod tests {
             );
             assert!(
                 said.contains(
-                    "no wifi.hint_mhz is added to the copy of qberrypi.toml that is uploaded"
+                    "no wifi.hint_mhz is added to the copy of loquat.toml that is uploaded"
                 ),
                 "{said}"
             );
@@ -2048,7 +2047,7 @@ mod tests {
                 "a development switch",
                 Box::new(|root| {
                     let text = api_config().replace("log_to_sd = false", "log_to_sd = true");
-                    fs::write(root.join(CONFIG_FILE), text).unwrap();
+                    fs::write(root.join(LOCAL_CONFIG), text).unwrap();
                 }),
                 args(),
                 "log_to_sd",
@@ -2057,7 +2056,7 @@ mod tests {
                 "debug.one_shot, in the words for this command",
                 Box::new(|root| {
                     let text = api_config().replace("one_shot = false", "one_shot = true");
-                    fs::write(root.join(CONFIG_FILE), text).unwrap();
+                    fs::write(root.join(LOCAL_CONFIG), text).unwrap();
                 }),
                 args(),
                 "cargo xtask update with debug.one_shot on",
@@ -2066,7 +2065,7 @@ mod tests {
                 "a provoked fault already in the file, even with a drill",
                 Box::new(|root| {
                     let text = api_config().replace("fault = \"none\"", "fault = \"trial_panic\"");
-                    fs::write(root.join(CONFIG_FILE), text).unwrap();
+                    fs::write(root.join(LOCAL_CONFIG), text).unwrap();
                 }),
                 UpdateArgs {
                     rollback_drill: Some(Drill::Panic),
@@ -2076,7 +2075,7 @@ mod tests {
             ),
             (
                 "no api section",
-                Box::new(|root| fs::write(root.join(CONFIG_FILE), CONFIG).unwrap()),
+                Box::new(|root| fs::write(root.join(LOCAL_CONFIG), CONFIG).unwrap()),
                 args(),
                 "no [api] section",
             ),

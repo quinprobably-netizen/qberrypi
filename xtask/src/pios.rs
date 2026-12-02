@@ -9,7 +9,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use anyhow::{Result, anyhow, bail};
-use qberrypi::bootpart::{Restore, restore_pios_config};
+use loquat::bootpart::{Restore, restore_pios_config};
 
 /// The configuration the firmware reads; it decides which system starts.
 const CONFIG: &str = "config.txt";
